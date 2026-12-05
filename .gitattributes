@@ -1,0 +1,7 @@
+# Store text files with LF endings, check them out with LF everywhere.
+# CRLF in shell scripts breaks them on Linux ("/bin/bash^M: bad interpreter").
+* text=auto eol=lf
+
+*.ps1 text eol=crlf
+*.png binary
+*.jpg binary

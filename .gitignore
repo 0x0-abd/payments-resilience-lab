@@ -1,0 +1,28 @@
+# Local-only docs (Claude context, private notes)
+docs/claude/
+docs/notes/_private/
+*.local.md
+
+# Obsidian per-machine state (vault root is docs/)
+docs/.obsidian/
+docs/.trash/
+
+# Rust
+target/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# Secrets and env
+.env
+.env.*
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
