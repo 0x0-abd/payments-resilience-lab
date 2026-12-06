@@ -13,7 +13,7 @@ finished:
 
 ## Tasks
 
-- [ ] Decide [[Mock acquirer design]]
+- [x] Decide [[Mock acquirer design]] (decided early, 2026-12-06, because Phase 2 needs it; still to decide here: how its records survive a restart)
 - [ ] Timeouts, retries, circuit breaker
 - [ ] `pending` row written before the acquirer call; conditional updates (`WHERE status = 'pending'`)
 - [ ] Reconciliation CronJob against acquirer records (`concurrencyPolicy: Forbid`, 5 min threshold)

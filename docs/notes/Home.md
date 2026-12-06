@@ -25,11 +25,11 @@ Minimum strong version if time runs out: Phases 1–3 + 5 + control matrix.
 - [[SeaweedFS over MinIO]]: **SeaweedFS** for local S3
 - [[Admission policy]]: **Pod Security Admission** (Phase 1) + **Kyverno** (Phase 4)
 - [[Local Docker setup]]: **Docker Desktop** engine, work inside **WSL Ubuntu** (setup: [[WSL dev setup]])
+- [[Mock acquirer design]]: small **Rust service** in its own `acquirer` namespace, runtime fault injection
 
 ## Open decisions
 
 - [[SeaweedFS chart details]] (verify on install)
-- [[Mock acquirer design]]
 
 ## Design
 
@@ -38,6 +38,7 @@ Minimum strong version if time runs out: Phases 1–3 + 5 + control matrix.
 
 ## Elsewhere
 
+- [[Backlog]]: postponed ideas
 - Work log: `Log/` (one note per day)
 - Learning: [[Kubernetes]], [[Kubernetes probes]], [[Deployments and self-healing]], [[IDs and keys]]
 - Claude context (local only): [[HANDOFF]], [[project-plan]], [[compliance-guide]]

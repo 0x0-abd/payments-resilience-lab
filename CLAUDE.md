@@ -14,7 +14,7 @@ Read `docs/claude/HANDOFF.md` first. It holds the goal, decisions, architecture,
 - **No company names or branding** in committed files. It reads as fintech infrastructure work.
 - **Never claim compliance.** Write "mapped to DORA / PCI-DSS", never "compliant".
 - **No real card data.** Test card numbers only (e.g. `4111111111111111`). Never log card numbers; keep a test that checks this.
-- **Rust stays small** (~500–800 lines). The infrastructure is the point.
+- **Rust stays small** (~500–800 lines for the API, plus ~200 for the mock acquirer; going a bit over is accepted). The infrastructure is the point.
 - **Only include what the builder can defend in an interview.** Cut a component rather than bluff.
 - **Honest load testing:** k6 results on a laptop are relative, never capacity claims.
 - The builder is new to Kubernetes: plain YAML first, then Helm/Terraform. Explain k8s concepts when introducing them.

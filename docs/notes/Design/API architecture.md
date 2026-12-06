@@ -404,10 +404,10 @@ No secrets are in env vars: the DB credentials come from a mounted file, and the
 
 These details aren't in HANDOFF yet. Accept or change each one:
 
-- [ ] `refunds` table (the refunds endpoint needs somewhere to store refunds)
-- [ ] `request_hash` on payments, so the API returns 422 when an idempotency key is reused with a different body
-- [ ] Mock acquirer in its own `acquirer` namespace
-- [ ] `/metrics` not routed through the Ingress
-- [ ] Grafana Alloy for log shipping (instead of Promtail)
-- [ ] DB credentials from the CNPG Secret, mounted as a file
-- [ ] 202 + `pending` response when the acquirer outcome is unknown
+- [x] `refunds` table (the refunds endpoint needs somewhere to store refunds). **Accepted 2026-12-06.**
+- [ ] `request_hash` on payments, so the API returns 422 when an idempotency key is reused with a different body. **Deferred 2026-12-06** → [[Backlog]], re-evaluate later.
+- [x] Mock acquirer in its own `acquirer` namespace. **Accepted 2026-12-06** (over: same namespace, outside the cluster, in-app fault switch).
+- [x] `/metrics` not routed through the Ingress. **Accepted 2026-12-06** (built in Phase 1). Separate metrics port → [[Backlog]], re-evaluate in Phase 4.
+- [x] Grafana Alloy for log shipping (instead of Promtail). **Accepted 2026-12-06** (Promtail is end of life; Fluent Bit belongs in the AWS design: ECS FireLens → CloudWatch).
+- [x] DB credentials from the CNPG Secret, mounted as a file. **Accepted 2026-12-06** (keeps them out of env vars, so out of logs and crash dumps; rotation = rolling restart). Refinements → [[Backlog]].
+- [x] 202 + `pending` response when the acquirer outcome is unknown. **Accepted 2026-12-06** (an acquirer timeout means *unknown*, not *failed*; reconciliation settles it in Phase 6).
