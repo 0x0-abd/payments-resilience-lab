@@ -26,7 +26,7 @@ Requirements: Docker, k3d, kubectl, Terraform, Rust. Development happens on Linu
 
 ```bash
 make cluster     # k3d cluster "payments": 1 server + 1 agent node
-make platform    # Terraform: namespaces, PostgreSQL operator (later: monitoring)
+make platform    # Terraform: namespaces, PostgreSQL operator, Prometheus/Grafana/Loki/Alloy
 make deploy      # PostgreSQL (CloudNativePG), then the API: build, import into the nodes, apply
 make acquirer-deploy   # the mock acquirer
 
@@ -35,6 +35,8 @@ curl -k -X POST https://payments.localhost/v1/payments \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: demo-1' \
   -d '{"amount_minor": 1999, "currency": "EUR", "card_number": "4111111111111111"}'
+
+make grafana     # dashboards and logs on http://localhost:3000 (prints the password)
 
 make destroy     # delete the cluster
 ```

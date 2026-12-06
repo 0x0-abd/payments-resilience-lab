@@ -1,0 +1,106 @@
+# Grafana Alloy collects every pod's logs and sends them to Loki.
+#
+# Usual setup: a DaemonSet that reads log files from each node's disk
+# (/var/log/pods). That needs hostPath volumes, which Pod Security
+# "restricted" forbids. Here instead ONE Alloy pod reads the logs through the
+# Kubernetes API (like `kubectl logs -f`), so it runs non-root with no host
+# access. Fine for a lab; at scale it loads the API server (trade-off noted
+# in the decision note).
+controller:
+  type: deployment
+  replicas: 1
+  volumes:
+    extra:
+      # Alloy's working directory (where it remembers its position in each
+      # log). The root filesystem is read-only, so it gets a scratch volume.
+      - name: storage
+        emptyDir: {}
+
+# Least privilege (PCI-DSS Req 7): the chart's default ClusterRole lets Alloy
+# read every Secret and ConfigMap in the cluster, for features we don't use.
+# We only need to find pods and read their logs.
+rbac:
+  rules:
+    - apiGroups: [""]
+      resources: ["pods", "pods/log", "namespaces"]
+      verbs: ["get", "list", "watch"]
+
+alloy:
+  configMap:
+    content: |
+      // 1. Find every pod in the cluster.
+      discovery.kubernetes "pods" {
+        role = "pod"
+      }
+
+      // 2. Turn Kubernetes metadata into a few Loki labels. Few labels on
+      //    purpose: each label combination is a separate stream in Loki.
+      discovery.relabel "pods" {
+        targets = discovery.kubernetes.pods.targets
+
+        rule {
+          source_labels = ["__meta_kubernetes_namespace"]
+          target_label  = "namespace"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_name"]
+          target_label  = "pod"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_container_name"]
+          target_label  = "container"
+        }
+        rule {
+          source_labels = ["__meta_kubernetes_pod_label_app_kubernetes_io_name"]
+          target_label  = "app"
+        }
+      }
+
+      // 3. Stream their logs through the Kubernetes API.
+      loki.source.kubernetes "pods" {
+        targets    = discovery.relabel.pods.output
+        forward_to = [loki.write.default.receiver]
+      }
+
+      // 4. Send to Loki.
+      loki.write "default" {
+        endpoint {
+          url = "http://loki.observability.svc:3100/loki/api/v1/push"
+        }
+      }
+
+  # No host access: nothing from the node is mounted.
+  mounts:
+    varlog: false
+    dockercontainers: false
+    extra:
+      - name: storage
+        mountPath: /tmp/alloy
+
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 473               # the image's "alloy" user
+    runAsGroup: 473
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+    seccompProfile:
+      type: RuntimeDefault
+
+  resources:
+    requests: {cpu: 20m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+# The config-reloader sidecar restarts nothing; it tells Alloy when the
+# ConfigMap changes.
+configReloader:
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 473
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: ["ALL"]
+    seccompProfile:
+      type: RuntimeDefault

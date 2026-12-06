@@ -37,6 +37,9 @@ pub const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 
 /// The full HTTP stack: routes plus middleware.
 ///
+/// Only the client-facing routes (`routes::api`) get the middleware below;
+/// probes and `/metrics` (`routes::ops`) are merged in without it.
+///
 /// Middleware order, outer to inner (a request passes through them top to bottom):
 /// 1. set `x-request-id` (keeps the caller's id, or generates a UUID), copy it to the response
 /// 2. tracing: one span per request carrying the request id, one log line per response
@@ -57,5 +60,8 @@ pub fn router(state: AppState, request_timeout: Duration) -> Router {
             request_timeout,
         ));
 
-    routes::router().with_state(state).layer(middleware)
+    routes::api()
+        .layer(middleware)
+        .merge(routes::ops())
+        .with_state(state)
 }

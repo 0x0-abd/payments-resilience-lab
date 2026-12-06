@@ -1,0 +1,19 @@
+# Postgres metrics. Each CloudNativePG instance pod exports them on its
+# `metrics` port (9187): connections, transactions, replication lag, WAL,
+# backups. There's no Service per instance, so this selects pods directly
+# (a PodMonitor rather than a ServiceMonitor).
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: payments-db
+  namespace: payments
+  labels:
+    app.kubernetes.io/name: payments-db
+spec:
+  selector:
+    matchLabels:
+      cnpg.io/cluster: payments-db
+      cnpg.io/podRole: instance
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 30s

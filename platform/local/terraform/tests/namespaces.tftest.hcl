@@ -44,3 +44,25 @@ run "cnpg_operator_is_restricted_and_has_limits" {
     error_message = "The CloudNativePG operator must have resource limits."
   }
 }
+
+run "observability_is_restricted_and_pinned" {
+  command = plan
+
+  assert {
+    condition     = kubernetes_namespace_v1.observability.metadata[0].labels["pod-security.kubernetes.io/enforce"] == "restricted"
+    error_message = "The observability namespace must enforce Pod Security \"restricted\"."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in [helm_release.kube_prometheus_stack, helm_release.loki, helm_release.alloy] :
+      can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", r.version))
+    ])
+    error_message = "Every observability chart must be pinned to an exact version."
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.kube_prometheus_stack.values[0]).nodeExporter.enabled == false
+    error_message = "node-exporter needs host access, which \"restricted\" forbids."
+  }
+}

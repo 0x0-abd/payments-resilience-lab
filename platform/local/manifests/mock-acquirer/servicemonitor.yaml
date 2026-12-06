@@ -1,0 +1,17 @@
+# Scrape the mock acquirer too: its own view of authorizations and injected
+# faults, to compare with what the API saw.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: mock-acquirer
+  namespace: acquirer
+  labels:
+    app.kubernetes.io/name: mock-acquirer
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-acquirer
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s

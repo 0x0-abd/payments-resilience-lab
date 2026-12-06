@@ -106,3 +106,14 @@ async fn metrics_use_route_templates() {
         "histogram, not summary"
     );
 }
+
+/// Probes and scrapes aren't client traffic: they must not count in the SLI.
+#[tokio::test]
+async fn probes_are_not_counted() {
+    let (app, _, _) = app().await;
+    send(&app, get("/healthz/live")).await;
+    send(&app, get("/healthz/ready")).await;
+    let (_, _, metrics) = send(&app, get("/metrics")).await;
+    assert!(!metrics.contains(r#"route="/healthz"#), "{metrics}");
+    assert!(!metrics.contains(r#"route="/metrics""#), "{metrics}");
+}

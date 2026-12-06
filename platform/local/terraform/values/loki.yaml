@@ -1,0 +1,57 @@
+# Loki stores logs and lets Grafana search them (LogQL). It indexes only a
+# few labels (namespace, pod, container), not the text, so it stays small.
+#
+# Monolithic: one pod does everything, with files on a local disk. Fine for a
+# few GB a day. Production would use object storage (S3) and scaled modes.
+deploymentMode: Monolithic
+
+loki:
+  auth_enabled: false            # single tenant
+  commonConfig:
+    replication_factor: 1        # one copy: there's only one Loki
+  storage:
+    type: filesystem
+  schemaConfig:
+    configs:
+      - from: "2026-01-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  limits_config:
+    # Same idea as Prometheus: a few days for the lab. (PCI-DSS asks for
+    # 12 months of audit logs; that's the production design's job.)
+    retention_period: 72h
+  compactor:
+    retention_enabled: true      # actually delete logs older than the above
+    delete_request_store: filesystem
+
+singleBinary:
+  replicas: 1
+  persistence:
+    size: 2Gi
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: "1", memory: 512Mi}
+
+# The scalable modes' components: off, since we run Monolithic.
+read:
+  replicas: 0
+write:
+  replicas: 0
+backend:
+  replicas: 0
+
+# Optional parts we don't need on a laptop.
+gateway:
+  enabled: false                 # nginx in front of Loki; we talk to it directly
+chunksCache:
+  enabled: false                 # memcached caches
+resultsCache:
+  enabled: false
+lokiCanary:
+  enabled: false                 # writes test logs to check Loki works
+test:
+  enabled: false

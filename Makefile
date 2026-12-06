@@ -21,7 +21,7 @@ TF        := terraform -chdir=platform/local/terraform
 
 .PHONY: help test build run cluster stop start destroy platform platform-plan platform-test \
         import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward \
-        test-db test-db-stop db-delete
+        test-db test-db-stop db-delete grafana prometheus
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -93,14 +93,25 @@ import: build ## Build the API image and copy it into the cluster's nodes
 # The database comes first: the API runs its migrations at startup and exits
 # if Postgres isn't there. `wait` blocks until the operator reports it Ready.
 deploy: import ## Deploy the database and the API (run `make platform` first)
-	kubectl apply -f $(MANIFESTS)/payments-db/cluster.yaml
+	kubectl apply -f $(MANIFESTS)/payments-db/cluster.yaml -f $(MANIFESTS)/payments-db/podmonitor.yaml
 	kubectl -n payments wait cluster/payments-db --for=condition=Ready --timeout=300s
 	sed 's|__TAG__|$(TAG)|' $(MANIFESTS)/payments-api/deployment.yaml | kubectl apply -f -
-	kubectl apply -f $(MANIFESTS)/payments-api/service.yaml -f $(MANIFESTS)/payments-api/ingress.yaml
+	kubectl apply -f $(MANIFESTS)/payments-api/service.yaml -f $(MANIFESTS)/payments-api/ingress.yaml \
+	  -f $(MANIFESTS)/payments-api/servicemonitor.yaml
 	kubectl -n payments rollout status deployment/payments-api --timeout=120s
 
 undeploy: ## Remove the API's objects; the database stays (see db-delete)
-	kubectl -n payments delete deployment,service,ingress payments-api --ignore-not-found
+	kubectl -n payments delete deployment,service,ingress,servicemonitor payments-api --ignore-not-found
+
+# Grafana and Prometheus aren't on the Ingress: reach them through a tunnel to
+# 127.0.0.1 only. Grafana's admin password is generated into a Secret.
+grafana: ## Open Grafana on http://localhost:3000 (prints the admin password)
+	@printf 'user: admin\npassword: '; kubectl -n observability get secret kube-prometheus-stack-grafana \
+	  -o jsonpath='{.data.admin-password}' | base64 -d; echo
+	kubectl -n observability port-forward svc/kube-prometheus-stack-grafana 3000:80
+
+prometheus: ## Open Prometheus on http://localhost:9090
+	kubectl -n observability port-forward svc/kube-prometheus-stack-prometheus 9090:9090
 
 db-delete: ## Delete the database AND ITS DATA (asks first)
 	@read -p "Delete payments-db and all its data? [y/N] " ok && [ "$$ok" = y ]
@@ -115,11 +126,11 @@ acquirer-build: ## Build the mock acquirer image
 acquirer-deploy: acquirer-build ## Build, import and deploy the mock acquirer
 	k3d image import $(ACQ_IMAGE):$(ACQ_TAG) --cluster $(CLUSTER)
 	sed 's|__TAG__|$(ACQ_TAG)|' $(MANIFESTS)/mock-acquirer/deployment.yaml | kubectl apply -f -
-	kubectl apply -f $(MANIFESTS)/mock-acquirer/service.yaml
+	kubectl apply -f $(MANIFESTS)/mock-acquirer/service.yaml -f $(MANIFESTS)/mock-acquirer/servicemonitor.yaml
 	kubectl -n acquirer rollout status deployment/mock-acquirer --timeout=120s
 
 acquirer-undeploy: ## Remove the mock acquirer's objects
-	kubectl -n acquirer delete deployment,service mock-acquirer --ignore-not-found
+	kubectl -n acquirer delete deployment,service,servicemonitor mock-acquirer --ignore-not-found
 
 # localhost:8180 → the acquirer's API (8080), localhost:8181 → its fault panel (8081).
 # The fault panel listens on 127.0.0.1 inside the pod, so port-forward is the
