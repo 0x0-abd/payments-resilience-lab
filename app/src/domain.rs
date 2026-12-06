@@ -16,6 +16,10 @@ impl Currency {
         let ok = s.len() == 3 && s.bytes().all(|b| b.is_ascii_uppercase());
         ok.then(|| Self(s.to_owned()))
     }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
 }
 
 impl<'de> Deserialize<'de> for Currency {
@@ -97,7 +101,18 @@ pub enum PaymentStatus {
 }
 
 impl PaymentStatus {
-    /// Used as a metrics label.
+    /// From the database's text column.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "pending" => Some(Self::Pending),
+            "authorized" => Some(Self::Authorized),
+            "declined" => Some(Self::Declined),
+            "failed" => Some(Self::Failed),
+            _ => None,
+        }
+    }
+
+    /// Used as a metrics label and stored in the database.
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Pending => "pending",

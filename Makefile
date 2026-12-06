@@ -10,19 +10,36 @@ TAG       ?= $(call tag,app)
 ACQ_IMAGE ?= mock-acquirer
 ACQ_TAG   ?= $(call tag,mock-acquirer)
 
+# Throwaway Postgres for the API's integration tests. Same major/minor version
+# as the cluster's database (platform/local/manifests/payments-db/cluster.yaml).
+TEST_DB       := payments-test-db
+TEST_DB_IMAGE := postgres:18.7-alpine
+
 CLUSTER   ?= payments
 MANIFESTS := platform/local/manifests
 TF        := terraform -chdir=platform/local/terraform
 
 .PHONY: help test build run cluster stop start destroy platform platform-plan platform-test \
-        import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward
+        import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward \
+        test-db test-db-stop db-delete
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
 
-test: ## Format check, lint and tests for the API and the mock acquirer
+test: test-db ## Format check, lint and tests for the API and the mock acquirer
 	cd app && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 	cd mock-acquirer && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+
+# Starts the test database if it isn't running, then waits until it accepts
+# connections. Port 55432 on 127.0.0.1 only. Data is lost when it stops (--rm).
+test-db: ## Start the throwaway test Postgres (port 55432)
+	@docker inspect $(TEST_DB) >/dev/null 2>&1 || docker run -d --rm --name $(TEST_DB) \
+	  -e POSTGRES_PASSWORD=test -p 127.0.0.1:55432:5432 $(TEST_DB_IMAGE) >/dev/null
+	@until docker exec $(TEST_DB) pg_isready -U postgres -q; do sleep 1; done
+	@echo "test database ready on 127.0.0.1:55432"
+
+test-db-stop: ## Stop and delete the test Postgres
+	docker stop $(TEST_DB)
 
 build: ## Build the API image, tagged with the git commit
 	docker build -t $(IMAGE):$(TAG) app
@@ -73,13 +90,21 @@ platform-test: ## Run the Terraform tests (mocked provider, no cluster needed)
 import: build ## Build the API image and copy it into the cluster's nodes
 	k3d image import $(IMAGE):$(TAG) --cluster $(CLUSTER)
 
-deploy: import ## Build, import and deploy the API (run `make platform` first)
+# The database comes first: the API runs its migrations at startup and exits
+# if Postgres isn't there. `wait` blocks until the operator reports it Ready.
+deploy: import ## Deploy the database and the API (run `make platform` first)
+	kubectl apply -f $(MANIFESTS)/payments-db/cluster.yaml
+	kubectl -n payments wait cluster/payments-db --for=condition=Ready --timeout=300s
 	sed 's|__TAG__|$(TAG)|' $(MANIFESTS)/payments-api/deployment.yaml | kubectl apply -f -
 	kubectl apply -f $(MANIFESTS)/payments-api/service.yaml -f $(MANIFESTS)/payments-api/ingress.yaml
 	kubectl -n payments rollout status deployment/payments-api --timeout=120s
 
-undeploy: ## Remove the API's objects (the namespace stays: Terraform owns it)
+undeploy: ## Remove the API's objects; the database stays (see db-delete)
 	kubectl -n payments delete deployment,service,ingress payments-api --ignore-not-found
+
+db-delete: ## Delete the database AND ITS DATA (asks first)
+	@read -p "Delete payments-db and all its data? [y/N] " ok && [ "$$ok" = y ]
+	kubectl -n payments delete cluster payments-db --ignore-not-found
 
 # ---- mock acquirer (simulated third party, namespace `acquirer`) ------------
 

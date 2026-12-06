@@ -108,7 +108,7 @@ async fn request_id_is_passed_to_the_acquirer() {
     let (app, _, acquirer) = app().await;
     let req = Request::post("/v1/payments")
         .header("content-type", "application/json")
-        .header("idempotency-key", "rid-1")
+        .header("idempotency-key", uuid::Uuid::new_v4().to_string())
         .header("x-request-id", "trace-me-123")
         .body(Body::from(valid_body()))
         .unwrap();

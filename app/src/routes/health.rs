@@ -1,6 +1,7 @@
 //! Kubernetes probes. See docs/notes/Design/API health and shutdown.md.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -13,11 +14,27 @@ pub async fn live() -> StatusCode {
     StatusCode::OK
 }
 
-/// Readiness: should this pod get traffic? 503 once shutdown has started.
-/// Phase 2 adds a database check, Phase 4 a Vault check (each with a ~500 ms timeout).
+/// Readiness: should this pod get traffic? 503 once shutdown has started, or
+/// when the database doesn't answer. (Phase 4 adds a Vault check.)
+///
+/// Deliberately NOT checked: the acquirer. If it's down we still answer
+/// (`202 pending`); making readiness depend on a third party would turn its
+/// outage into ours.
 pub async fn ready(State(state): State<AppState>) -> StatusCode {
     if state.shutting_down.load(Ordering::Relaxed) {
         return StatusCode::SERVICE_UNAVAILABLE;
     }
-    StatusCode::OK
+    // Shorter than the probe's own 2 s timeout, so Kubernetes gets a clear
+    // 503 rather than a timed-out probe.
+    match tokio::time::timeout(Duration::from_millis(500), state.repo.ping()).await {
+        Ok(Ok(())) => StatusCode::OK,
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "readiness: database check failed");
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+        Err(_) => {
+            tracing::warn!("readiness: database check timed out");
+            StatusCode::SERVICE_UNAVAILABLE
+        }
+    }
 }

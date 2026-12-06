@@ -26,7 +26,7 @@ use tracing::Level;
 /// Shared by every request. Cloning is cheap: each field is a handle (Arc inside).
 #[derive(Clone)]
 pub struct AppState {
-    pub repo: repo::MemoryRepo,
+    pub repo: repo::PgRepo,
     pub acquirer: acquirer::AcquirerClient,
     pub metrics: PrometheusHandle,
     /// Set on SIGTERM; `/healthz/ready` then returns 503 so Kubernetes stops routing to us.

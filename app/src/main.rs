@@ -2,9 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use payments_api::{
-    AppState, acquirer::AcquirerClient, config::Config, repo::MemoryRepo, telemetry,
-};
+use payments_api::{AppState, acquirer::AcquirerClient, config::Config, repo::PgRepo, telemetry};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -39,8 +37,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into());
     }
 
+    // The URL contains the password: read from the mounted file, never logged.
+    let database_url = std::fs::read_to_string(&config.database_url_file)
+        .map_err(|e| format!("reading {}: {e}", config.database_url_file.display()))?;
+    // Connects and applies migrations. If the database isn't reachable the
+    // process exits, and Kubernetes restarts it until it is.
+    let repo = PgRepo::connect(
+        database_url.trim(), // Secret files often end with a newline
+        config.database_ssl_mode,
+        config.db_max_connections,
+    )
+    .await?;
+    tracing::info!(
+        max_connections = config.db_max_connections,
+        "database connected, migrations applied"
+    );
+
     let state = AppState {
-        repo: MemoryRepo::default(),
+        repo,
         acquirer,
         metrics,
         shutting_down: Arc::new(AtomicBool::new(false)),
@@ -56,6 +70,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_graceful_shutdown(shutdown_signal(state.shutting_down, config.shutdown_drain))
         .await?;
 
+    state.repo.close().await;
     tracing::info!("shutdown complete");
     Ok(())
 }

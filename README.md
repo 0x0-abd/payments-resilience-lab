@@ -26,8 +26,9 @@ Requirements: Docker, k3d, kubectl, Terraform, Rust. Development happens on Linu
 
 ```bash
 make cluster     # k3d cluster "payments": 1 server + 1 agent node
-make platform    # Terraform: namespaces (later: database operator, monitoring)
-make deploy      # build the image, import it into the nodes, apply the app manifests
+make platform    # Terraform: namespaces, PostgreSQL operator (later: monitoring)
+make deploy      # PostgreSQL (CloudNativePG), then the API: build, import into the nodes, apply
+make acquirer-deploy   # the mock acquirer
 
 curl -k https://payments.localhost/healthz/live
 curl -k -X POST https://payments.localhost/v1/payments \
@@ -40,20 +41,29 @@ make destroy     # delete the cluster
 
 `-k` accepts Traefik's self-signed default certificate (cert-manager with an internal CA comes in Phase 4). `make help` lists all targets.
 
-Payments are kept in memory until Phase 2 adds PostgreSQL, so the API runs as one replica and a restart clears them.
-
 ### Without a cluster
 
-```bash
-cd app
-cargo run
+The API needs PostgreSQL and the acquirer. In three terminals:
 
-curl localhost:8080/healthz/live
+```bash
+# 1. a throwaway Postgres on 127.0.0.1:55432
+make test-db
+
+# 2. the mock acquirer on 127.0.0.1:8180 (fault panel on 8181)
+cd mock-acquirer && LISTEN_ADDR=127.0.0.1:8180 ADMIN_ADDR=127.0.0.1:8181 cargo run
+
+# 3. the API on :8080; the database URL is read from a file, never an env var
+echo 'postgres://postgres:test@127.0.0.1:55432/postgres' > /tmp/payments-db-url
+cd app && DATABASE_URL_FILE=/tmp/payments-db-url DATABASE_SSL_MODE=disable cargo run
+
+curl localhost:8080/healthz/ready
 curl -X POST localhost:8080/v1/payments \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: demo-1' \
   -d '{"amount_minor": 1999, "currency": "EUR", "card_number": "4111111111111111"}'
 ```
+
+`make test` runs all tests; it starts the test database itself.
 
 Only test card numbers are ever used. The API never logs a full card number, and a test checks this.
 

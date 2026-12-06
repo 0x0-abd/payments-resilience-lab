@@ -4,8 +4,11 @@
 use std::env;
 use std::fmt::Display;
 use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::str::FromStr;
 use std::time::Duration;
+
+use sqlx::postgres::PgSslMode;
 
 pub struct Config {
     pub listen_addr: SocketAddr,
@@ -20,6 +23,14 @@ pub struct Config {
     pub acquirer_timeout: Duration,
     /// Extra attempts after the first.
     pub acquirer_retries: u32,
+    /// File holding the database URL (a mounted Secret): the credentials are
+    /// never in an environment variable. See the API architecture note.
+    pub database_url_file: PathBuf,
+    /// `require` = always encrypted. Phase 4 moves to `verify-full` (also
+    /// checks the server's certificate against the cluster's CA).
+    pub database_ssl_mode: PgSslMode,
+    /// Per pod. Connection budget: replicas × this < Postgres max_connections.
+    pub db_max_connections: u32,
 }
 
 impl Config {
@@ -31,6 +42,9 @@ impl Config {
             acquirer_url: var_or("ACQUIRER_URL", "http://127.0.0.1:8180")?,
             acquirer_timeout: Duration::from_millis(var_or("ACQUIRER_TIMEOUT_MS", "2000")?),
             acquirer_retries: var_or("ACQUIRER_RETRIES", "2")?,
+            database_url_file: required("DATABASE_URL_FILE")?,
+            database_ssl_mode: var_or("DATABASE_SSL_MODE", "require")?,
+            db_max_connections: var_or("DB_MAX_CONNECTIONS", "10")?,
         })
     }
 }
@@ -41,6 +55,16 @@ where
     T::Err: Display,
 {
     let raw = env::var(name).unwrap_or_else(|_| default.to_owned());
+    raw.parse()
+        .map_err(|e| format!("{name}={raw:?} is invalid: {e}"))
+}
+
+fn required<T>(name: &str) -> Result<T, String>
+where
+    T: FromStr,
+    T::Err: Display,
+{
+    let raw = env::var(name).map_err(|_| format!("{name} is required"))?;
     raw.parse()
         .map_err(|e| format!("{name}={raw:?} is invalid: {e}"))
 }

@@ -1,0 +1,58 @@
+# Our PostgreSQL database, run by the CloudNativePG operator (installed by
+# Terraform, see platform/local/terraform/cnpg.tf). We describe what we want;
+# the operator creates and looks after the pod, disk, Services, password and
+# TLS certificates.
+#
+# What it creates in the `payments` namespace:
+#   pod      payments-db-1                 (instance 1; the number grows on replacements)
+#   PVC      payments-db-1                 (1 Gi disk, k3s local-path storage)
+#   Service  payments-db-rw                (read-write: always points at the primary)
+#            payments-db-ro / payments-db-r (read-only replicas; none with 1 instance)
+#   Secret   payments-db-app               (username, password, uri for the app user)
+#   Secrets  payments-db-ca, -server, ...  (TLS: Postgres only speaks encrypted)
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: payments-db
+  namespace: payments
+spec:
+  # One instance (decided 2026-12-05): halves memory. Phase 5 raises it to 2
+  # for the failover experiment.
+  instances: 1
+
+  # Pinned: PostgreSQL 18.7, CNPG's minimal image (no extras we don't use).
+  # The test database uses the same version (Makefile TEST_DB_IMAGE).
+  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+
+  # Creates database `payments`, owned by user `payments_api`. The operator
+  # generates the password and puts the full URL in Secret payments-db-app.
+  bootstrap:
+    initdb:
+      database: payments
+      owner: payments_api
+
+  storage:
+    size: 1Gi
+
+  # On stop, Postgres first does a "smart" shutdown: no new connections, but
+  # it waits for every connected client to leave. Our API keeps a connection
+  # pool open (and readiness pings it every 5 s), so it would wait the full
+  # default of 180 s. After this many seconds it switches to a "fast"
+  # shutdown: disconnects clients and rolls back unfinished transactions
+  # (safe: nothing committed is lost). Clients reconnect to the new pod.
+  smartShutdownTimeout: 15
+
+  postgresql:
+    parameters:
+      # Connection budget: every API pod opens up to DB_MAX_CONNECTIONS (10).
+      # 2 replicas × 10 = 20 now; Phase 6 caps the autoscaler so that
+      # replicas × 10 + reconciliation + headroom stays below this.
+      max_connections: "100"
+
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: "1"
+      memory: 512Mi

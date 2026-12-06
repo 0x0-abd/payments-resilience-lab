@@ -21,7 +21,10 @@ RUN mkdir src \
  && rm -rf src
 
 # 2. Our code. `touch` makes sure cargo rebuilds it rather than reusing the
-#    placeholder build from step 1.
+#    placeholder build from step 1. The SQL migrations are compiled into the
+#    binary (sqlx::migrate!), so they're needed here, with build.rs.
+COPY build.rs ./
+COPY migrations ./migrations
 COPY src ./src
 RUN touch src/main.rs src/lib.rs \
  && cargo build --release --locked

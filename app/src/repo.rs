@@ -1,11 +1,14 @@
-//! Payment storage. Phase 1 keeps payments in memory (lost on restart, one pod
-//! only). Phase 2 replaces this with PostgreSQL via `sqlx`, keeping the same
-//! method names, so the handlers don't change.
+//! Payment storage in PostgreSQL. All SQL lives in this file.
+//!
+//! Queries are checked when they run, not at compile time (no `query!` macros),
+//! so building needs no database. The integration tests run every query
+//! against a real Postgres.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::str::FromStr;
+use std::time::Duration;
 
 use serde::Serialize;
+use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use uuid::Uuid;
 
 use crate::domain::{Currency, PaymentStatus};
@@ -29,53 +32,163 @@ pub enum Inserted {
     Existing(Payment),
 }
 
-#[derive(Clone, Default)]
-pub struct MemoryRepo {
-    inner: Arc<Mutex<Inner>>,
+/// A connection pool: a few open connections shared by all requests, instead
+/// of opening a new one per request (slow, and Postgres allows only ~100).
+#[derive(Clone)]
+pub struct PgRepo {
+    pool: PgPool,
 }
 
-#[derive(Default)]
-struct Inner {
-    by_id: HashMap<Uuid, Payment>,
-    by_idempotency_key: HashMap<String, Uuid>,
+/// The columns every query returns, written once. `concat!` builds the full
+/// SQL at compile time, so it stays a fixed string (sqlx refuses SQL built at
+/// runtime unless you explicitly assert it's safe: a guard against injection).
+macro_rules! columns {
+    () => {
+        "id, amount_minor, currency, card_last4, status, acquirer_ref"
+    };
 }
 
-impl MemoryRepo {
-    /// Stores the payment unless `key` was seen before. The check and the insert
-    /// happen under one lock, so two concurrent requests with the same key can't
-    /// both create a payment. Postgres will do this with a UNIQUE constraint.
-    pub fn insert_or_get(&self, key: &str, payment: Payment) -> Inserted {
-        let mut inner = self.inner.lock().expect("repo lock poisoned");
-        if let Some(id) = inner.by_idempotency_key.get(key) {
-            return Inserted::Existing(inner.by_id[id].clone());
+impl PgRepo {
+    /// Opens the pool and applies any migrations not yet applied. Several pods
+    /// starting at once is safe: sqlx takes a database lock while migrating.
+    pub async fn connect(
+        url: &str,
+        ssl_mode: PgSslMode,
+        max_connections: u32,
+    ) -> Result<Self, sqlx::Error> {
+        let options = PgConnectOptions::from_str(url)?.ssl_mode(ssl_mode);
+        let pool = PgPoolOptions::new()
+            .max_connections(max_connections)
+            // A request waiting longer than this for a free connection fails
+            // instead of hanging: a full pool shows up as errors, not silence.
+            .acquire_timeout(Duration::from_secs(3))
+            .connect_with(options)
+            .await?;
+        sqlx::migrate!().run(&pool).await?;
+        Ok(Self { pool })
+    }
+
+    /// Readiness check: can we run a query right now?
+    pub async fn ping(&self) -> Result<(), sqlx::Error> {
+        sqlx::query("SELECT 1")
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+    }
+
+    /// Inserts the payment unless `key` was used before; then returns the stored
+    /// one. The UNIQUE constraint decides, so this is safe under concurrency:
+    /// of two simultaneous inserts with the same key, exactly one wins.
+    pub async fn insert_or_get(
+        &self,
+        key: &str,
+        payment: Payment,
+    ) -> Result<Inserted, sqlx::Error> {
+        let inserted: Option<PaymentRow> = sqlx::query_as(concat!(
+            "INSERT INTO payments (id, idempotency_key, amount_minor, currency, card_last4, status, acquirer_ref) ",
+            "VALUES ($1, $2, $3, $4, $5, $6, $7) ",
+            "ON CONFLICT (idempotency_key) DO NOTHING ",
+            "RETURNING ",
+            columns!()
+        ))
+        .bind(payment.id)
+        .bind(key)
+        .bind(payment.amount_minor)
+        .bind(payment.currency.as_str())
+        .bind(&payment.card_last4)
+        .bind(payment.status.as_str())
+        .bind(&payment.acquirer_ref)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        match inserted {
+            Some(row) => Ok(Inserted::New(row.try_into()?)),
+            None => {
+                let row: PaymentRow = sqlx::query_as(concat!(
+                    "SELECT ",
+                    columns!(),
+                    " FROM payments WHERE idempotency_key = $1"
+                ))
+                .bind(key)
+                .fetch_one(&self.pool)
+                .await?;
+                Ok(Inserted::Existing(row.try_into()?))
+            }
         }
-        inner.by_idempotency_key.insert(key.to_owned(), payment.id);
-        inner.by_id.insert(payment.id, payment.clone());
-        Inserted::New(payment)
     }
 
     /// Records the acquirer's answer, but only while the payment is still
-    /// `pending`: a late answer can never overwrite one that is already settled.
-    /// (Postgres: `UPDATE ... WHERE id = $1 AND status = 'pending'`. Matters in
-    /// Phase 6, when the API and the reconciliation job can race.)
-    /// Returns the payment as stored afterwards.
-    pub fn settle(
+    /// `pending` (`AND status = 'pending'`): a late answer can never overwrite
+    /// one already settled. Matters in Phase 6, when the API and the
+    /// reconciliation job can race. Returns the payment as stored afterwards.
+    pub async fn settle(
         &self,
         id: Uuid,
         status: PaymentStatus,
         acquirer_ref: Option<String>,
-    ) -> Option<Payment> {
-        let mut inner = self.inner.lock().expect("repo lock poisoned");
-        let payment = inner.by_id.get_mut(&id)?;
-        if payment.status == PaymentStatus::Pending {
-            payment.status = status;
-            payment.acquirer_ref = acquirer_ref;
+    ) -> Result<Option<Payment>, sqlx::Error> {
+        let updated: Option<PaymentRow> = sqlx::query_as(concat!(
+            "UPDATE payments SET status = $2, acquirer_ref = $3, updated_at = now() ",
+            "WHERE id = $1 AND status = 'pending' ",
+            "RETURNING ",
+            columns!()
+        ))
+        .bind(id)
+        .bind(status.as_str())
+        .bind(acquirer_ref)
+        .fetch_optional(&self.pool)
+        .await?;
+
+        match updated {
+            Some(row) => Ok(Some(row.try_into()?)),
+            None => self.get(id).await,
         }
-        Some(payment.clone())
     }
 
-    pub fn get(&self, id: Uuid) -> Option<Payment> {
-        let inner = self.inner.lock().expect("repo lock poisoned");
-        inner.by_id.get(&id).cloned()
+    pub async fn get(&self, id: Uuid) -> Result<Option<Payment>, sqlx::Error> {
+        let row: Option<PaymentRow> = sqlx::query_as(concat!(
+            "SELECT ",
+            columns!(),
+            " FROM payments WHERE id = $1"
+        ))
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        row.map(Payment::try_from).transpose()
+    }
+
+    /// Closes all connections cleanly (on shutdown).
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+}
+
+/// A row as Postgres returns it. Text columns are turned back into our
+/// validated types in `try_from`, so a bad value in the database is an error,
+/// never a silently invalid `Payment`.
+#[derive(sqlx::FromRow)]
+struct PaymentRow {
+    id: Uuid,
+    amount_minor: i64,
+    currency: String,
+    card_last4: String,
+    status: String,
+    acquirer_ref: Option<String>,
+}
+
+impl TryFrom<PaymentRow> for Payment {
+    type Error = sqlx::Error;
+
+    fn try_from(row: PaymentRow) -> Result<Self, Self::Error> {
+        let bad =
+            |what: &str| sqlx::Error::Decode(format!("invalid {what} in payments row").into());
+        Ok(Payment {
+            id: row.id,
+            amount_minor: row.amount_minor,
+            currency: Currency::parse(&row.currency).ok_or_else(|| bad("currency"))?,
+            card_last4: row.card_last4,
+            status: PaymentStatus::parse(&row.status).ok_or_else(|| bad("status"))?,
+            acquirer_ref: row.acquirer_ref,
+        })
     }
 }

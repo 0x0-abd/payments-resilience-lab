@@ -13,6 +13,17 @@ pub enum AppError {
     /// but never its message: serde errors quote the input, which may be a PAN.
     InvalidBody(StatusCode),
     NotFound,
+    /// Something on our side failed (e.g. the database). Details go to the
+    /// logs, never to the client.
+    Internal,
+}
+
+/// Lets handlers use `?` on database calls.
+impl From<sqlx::Error> for AppError {
+    fn from(e: sqlx::Error) -> Self {
+        tracing::error!(error = %e, "database error");
+        Self::Internal
+    }
 }
 
 impl IntoResponse for AppError {
@@ -26,6 +37,7 @@ impl IntoResponse for AppError {
                  currency (3-letter ISO 4217 code) and card_number (string of 12-19 digits)",
             ),
             Self::NotFound => (StatusCode::NOT_FOUND, "not found"),
+            Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
         };
         (status, Json(json!({ "error": message }))).into_response()
     }

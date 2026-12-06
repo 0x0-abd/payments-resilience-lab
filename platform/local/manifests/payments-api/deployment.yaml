@@ -8,10 +8,9 @@ metadata:
   labels:
     app.kubernetes.io/name: payments-api
 spec:
-  # ONE replica while payments are stored in memory: each pod has its own
-  # store, so with two pods a GET could miss a payment the other pod created,
-  # and idempotency would only hold per pod. Phase 2 (Postgres) raises this.
-  replicas: 1
+  # Two replicas: payments live in Postgres, so every pod sees the same data.
+  # One pod can be restarted or lost while the other keeps serving.
+  replicas: 2
   revisionHistoryLimit: 5          # old ReplicaSets kept for `kubectl rollout undo`
   selector:
     matchLabels:                   # which pods belong to this Deployment
@@ -32,10 +31,22 @@ spec:
       # The API never calls the Kubernetes API, so don't give it a token.
       # (Phase 4's Vault login will use a dedicated projected token instead.)
       automountServiceAccountToken: false
+      # Spread the replicas over different nodes when possible, so losing one
+      # node doesn't take both. ScheduleAnyway: still start if it can't spread.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: payments-api
       securityContext:             # pod level: applies to all containers
         runAsNonRoot: true         # kubelet refuses to start a container as UID 0
         runAsUser: 65532           # distroless "nonroot" user
         runAsGroup: 65532
+        # Mounted files (the DB credentials) are group-owned by 65532, so our
+        # user can read them with mode 0440 below.
+        fsGroup: 65532
         seccompProfile:
           type: RuntimeDefault     # the runtime's default syscall filter
       containers:
@@ -64,6 +75,15 @@ spec:
               value: "2000"
             - name: ACQUIRER_RETRIES
               value: "2"
+            # A path, not a secret: the URL (with password) is in the mounted file.
+            - name: DATABASE_URL_FILE
+              value: /etc/db/uri
+            # Always encrypted. Phase 4: verify-full (also checks the certificate).
+            - name: DATABASE_SSL_MODE
+              value: require
+            # Per pod. Budget: replicas (2) × 10 = 20 < max_connections (100).
+            - name: DB_MAX_CONNECTIONS
+              value: "10"
             - name: SHUTDOWN_DRAIN_SECS
               value: "5"
             - name: RUST_LOG
@@ -90,8 +110,23 @@ spec:
             limits:                # hard caps
               cpu: 500m            # throttled above this
               memory: 128Mi        # killed (OOMKilled) above this
+          volumeMounts:
+            - name: db-credentials
+              mountPath: /etc/db       # the whole directory, not subPath: then the
+              readOnly: true           # file updates when the Secret changes
           securityContext:         # container level
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true   # the app writes nothing to disk
             capabilities:
               drop: ["ALL"]
+      volumes:
+        # Secret created by the CloudNativePG operator for user payments_api.
+        # Only the `uri` key is mounted, as file /etc/db/uri, kept in memory
+        # (tmpfs), never written to the node's disk.
+        - name: db-credentials
+          secret:
+            secretName: payments-db-app
+            items:
+              - key: uri
+                path: uri
+            defaultMode: 0440      # owner + group (65532, via fsGroup) can read

@@ -2,7 +2,7 @@
 #![allow(dead_code)] // each test binary uses a different subset
 
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use axum::Router;
@@ -10,11 +10,29 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use payments_api::{AppState, acquirer::AcquirerClient, repo::MemoryRepo, telemetry};
+use payments_api::{AppState, acquirer::AcquirerClient, repo::PgRepo, telemetry};
 use serde_json::json;
 use tower::ServiceExt;
 
 pub const TEST_PAN: &str = "4111111111111111";
+
+/// The throwaway test database started by `make test-db`. Override with
+/// TEST_DATABASE_URL (CI in Phase 3 will use a service container).
+const DEFAULT_TEST_DATABASE_URL: &str = "postgres://postgres:test@127.0.0.1:55432/postgres";
+
+/// Added to every idempotency key, so runs don't collide: the test database
+/// keeps its rows between runs. Within one run, the same key still collides
+/// on purpose (that's what the idempotency tests check).
+static RUN_ID: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
+
+pub async fn test_repo() -> PgRepo {
+    let url =
+        std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_TEST_DATABASE_URL.to_owned());
+    // No TLS: the test container has none. Production uses `require`.
+    PgRepo::connect(&url, sqlx::postgres::PgSslMode::Disable, 5)
+        .await
+        .expect("connect to the test database; start it with `make test-db`")
+}
 
 /// Per-attempt acquirer timeout in tests: short, so timeout tests are quick.
 pub const ACQUIRER_TIMEOUT: Duration = Duration::from_millis(200);
@@ -102,7 +120,7 @@ impl FakeAcquirer {
 pub async fn app() -> (Router, AppState, FakeAcquirer) {
     let (acquirer, url) = FakeAcquirer::start(Behaviour::Approve).await;
     let state = AppState {
-        repo: MemoryRepo::default(),
+        repo: test_repo().await,
         acquirer: AcquirerClient::new(&url, ACQUIRER_TIMEOUT, ACQUIRER_RETRIES),
         metrics: telemetry::metrics_handle(),
         shutting_down: Arc::new(AtomicBool::new(false)),
@@ -132,7 +150,7 @@ pub fn get(uri: &str) -> Request<Body> {
 pub fn create(key: Option<&str>, body: &str) -> Request<Body> {
     let mut req = Request::post("/v1/payments").header("content-type", "application/json");
     if let Some(key) = key {
-        req = req.header("idempotency-key", key);
+        req = req.header("idempotency-key", format!("{key}-{}", *RUN_ID));
     }
     req.body(Body::from(body.to_owned())).unwrap()
 }

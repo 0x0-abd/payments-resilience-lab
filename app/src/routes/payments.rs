@@ -41,14 +41,15 @@ pub async fn create(
     // Stored as `pending` BEFORE calling the acquirer: the intent is on record
     // even if we crash mid-call. (Phase 6 reconciliation settles leftovers.)
     let payment = Payment {
-        id: Uuid::new_v4(),
+        // v7: time-ordered, so inserts go to the end of the primary-key index.
+        id: Uuid::now_v7(),
         amount_minor: req.amount_minor,
         currency: req.currency,
         card_last4: req.card_number.last4().to_owned(),
         status: PaymentStatus::Pending,
         acquirer_ref: None,
     };
-    let payment = match state.repo.insert_or_get(key, payment) {
+    let payment = match state.repo.insert_or_get(key, payment).await? {
         Inserted::New(p) => p,
         // Same key again: return what we have (possibly still pending from a
         // request in flight) and call the acquirer no second time.
@@ -74,6 +75,7 @@ pub async fn create(
     let payment = state
         .repo
         .settle(payment.id, status, acquirer_ref)
+        .await?
         .unwrap_or(payment);
 
     metrics::counter!("payments_total", "status" => payment.status.as_str()).increment(1);
@@ -103,7 +105,12 @@ pub async fn get(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<Payment>, AppError> {
-    state.repo.get(id).map(Json).ok_or(AppError::NotFound)
+    state
+        .repo
+        .get(id)
+        .await?
+        .map(Json)
+        .ok_or(AppError::NotFound)
 }
 
 /// The client picks a unique key per payment attempt and reuses it on retries.
