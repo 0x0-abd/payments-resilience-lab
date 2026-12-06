@@ -3,6 +3,7 @@
 //! `main.rs` only wires things together. Everything here is a library so the
 //! integration tests in `tests/` can drive the real router in-process.
 
+pub mod acquirer;
 pub mod config;
 pub mod domain;
 pub mod error;
@@ -26,6 +27,7 @@ use tracing::Level;
 #[derive(Clone)]
 pub struct AppState {
     pub repo: repo::MemoryRepo,
+    pub acquirer: acquirer::AcquirerClient,
     pub metrics: PrometheusHandle,
     /// Set on SIGTERM; `/healthz/ready` then returns 503 so Kubernetes stops routing to us.
     pub shutting_down: Arc<AtomicBool>,

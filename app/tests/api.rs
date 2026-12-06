@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 #[tokio::test]
 async fn liveness_and_readiness() {
-    let (app, state) = app();
+    let (app, state, _) = app().await;
     assert_eq!(send(&app, get("/healthz/live")).await.0, StatusCode::OK);
     assert_eq!(send(&app, get("/healthz/ready")).await.0, StatusCode::OK);
 
@@ -25,7 +25,7 @@ async fn liveness_and_readiness() {
 
 #[tokio::test]
 async fn create_then_get_payment() {
-    let (app, _) = app();
+    let (app, _, _) = app().await;
     let (status, _, body) = send(&app, create(Some("k-1"), &valid_body())).await;
     assert_eq!(status, StatusCode::CREATED);
     let created: Value = serde_json::from_str(&body).unwrap();
@@ -41,7 +41,7 @@ async fn create_then_get_payment() {
 
 #[tokio::test]
 async fn same_idempotency_key_returns_original_payment() {
-    let (app, _) = app();
+    let (app, _, _) = app().await;
     let (_, replayed, first) = send(&app, create(Some("k-2"), &valid_body())).await;
     assert_eq!(replayed, None);
     let (status, replayed, second) = send(&app, create(Some("k-2"), &valid_body())).await;
@@ -52,7 +52,7 @@ async fn same_idempotency_key_returns_original_payment() {
 
 #[tokio::test]
 async fn rejects_invalid_requests() {
-    let (app, _) = app();
+    let (app, _, _) = app().await;
     let cases = [
         (None, valid_body(), StatusCode::BAD_REQUEST),
         (
@@ -87,7 +87,7 @@ async fn rejects_invalid_requests() {
 
 #[tokio::test]
 async fn metrics_use_route_templates() {
-    let (app, _) = app();
+    let (app, _, _) = app().await;
     let id = uuid::Uuid::new_v4();
     send(&app, get(&format!("/v1/payments/{id}"))).await;
 

@@ -18,6 +18,9 @@ pub struct Payment {
     pub currency: Currency,
     pub card_last4: String,
     pub status: PaymentStatus,
+    /// The acquirer's reference, once it has answered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acquirer_ref: Option<String>,
 }
 
 pub enum Inserted {
@@ -49,6 +52,26 @@ impl MemoryRepo {
         inner.by_idempotency_key.insert(key.to_owned(), payment.id);
         inner.by_id.insert(payment.id, payment.clone());
         Inserted::New(payment)
+    }
+
+    /// Records the acquirer's answer, but only while the payment is still
+    /// `pending`: a late answer can never overwrite one that is already settled.
+    /// (Postgres: `UPDATE ... WHERE id = $1 AND status = 'pending'`. Matters in
+    /// Phase 6, when the API and the reconciliation job can race.)
+    /// Returns the payment as stored afterwards.
+    pub fn settle(
+        &self,
+        id: Uuid,
+        status: PaymentStatus,
+        acquirer_ref: Option<String>,
+    ) -> Option<Payment> {
+        let mut inner = self.inner.lock().expect("repo lock poisoned");
+        let payment = inner.by_id.get_mut(&id)?;
+        if payment.status == PaymentStatus::Pending {
+            payment.status = status;
+            payment.acquirer_ref = acquirer_ref;
+        }
+        Some(payment.clone())
     }
 
     pub fn get(&self, id: Uuid) -> Option<Payment> {

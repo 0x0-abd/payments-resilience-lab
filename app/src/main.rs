@@ -2,7 +2,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use payments_api::{AppState, config::Config, repo::MemoryRepo, telemetry};
+use payments_api::{
+    AppState, acquirer::AcquirerClient, config::Config, repo::MemoryRepo, telemetry,
+};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -20,8 +22,26 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    let acquirer = AcquirerClient::new(
+        &config.acquirer_url,
+        config.acquirer_timeout,
+        config.acquirer_retries,
+    );
+    // If every acquirer attempt can outlast the request timeout, our own
+    // timeout would cut the call off mid-retry. Refuse to start instead.
+    if acquirer.max_duration() >= config.request_timeout {
+        return Err(format!(
+            "REQUEST_TIMEOUT_MS ({:?}) must exceed the acquirer's worst case ({:?}: \
+             ACQUIRER_TIMEOUT_MS x (ACQUIRER_RETRIES + 1) + backoff)",
+            config.request_timeout,
+            acquirer.max_duration()
+        )
+        .into());
+    }
+
     let state = AppState {
         repo: MemoryRepo::default(),
+        acquirer,
         metrics,
         shutting_down: Arc::new(AtomicBool::new(false)),
     };

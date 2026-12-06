@@ -27,7 +27,7 @@ async fn card_numbers_never_appear_in_logs_or_responses() {
         .finish();
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    let (app, _) = app();
+    let (app, _, _) = app().await;
     let bad_luhn = "4111111111111112";
     let bodies = [
         valid_body(),

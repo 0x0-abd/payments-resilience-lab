@@ -51,8 +51,19 @@ spec:
           env:
             - name: LISTEN_ADDR
               value: "0.0.0.0:8080"
+            # Timeout budget (checked at startup; the app refuses to start if wrong):
+            #   ACQUIRER_TIMEOUT_MS × (ACQUIRER_RETRIES + 1) + backoff (0.3 s) = 6.3 s
+            #   < REQUEST_TIMEOUT_MS (10 s)
+            #   < terminationGracePeriodSeconds (30 s) - SHUTDOWN_DRAIN_SECS (5 s)
             - name: REQUEST_TIMEOUT_MS
               value: "10000"
+            # The mock acquirer's Service, in its own namespace: <service>.<namespace>.svc
+            - name: ACQUIRER_URL
+              value: "http://mock-acquirer.acquirer.svc:8080"
+            - name: ACQUIRER_TIMEOUT_MS
+              value: "2000"
+            - name: ACQUIRER_RETRIES
+              value: "2"
             - name: SHUTDOWN_DRAIN_SECS
               value: "5"
             - name: RUST_LOG
