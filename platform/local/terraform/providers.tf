@@ -5,3 +5,12 @@ provider "kubernetes" {
   config_path    = var.kubeconfig_path
   config_context = var.kube_context
 }
+
+# Installs Helm charts (packaged apps) into the same cluster.
+# Helm provider 3.x takes the connection as an attribute: `kubernetes = { ... }`.
+provider "helm" {
+  kubernetes = {
+    config_path    = var.kubeconfig_path
+    config_context = var.kube_context
+  }
+}

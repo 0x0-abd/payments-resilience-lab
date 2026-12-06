@@ -8,6 +8,10 @@ terraform {
       source  = "hashicorp/kubernetes"
       version = "~> 3.6" # any 3.x from 3.6; never jumps to 4.0 by itself
     }
+    helm = {
+      source  = "hashicorp/helm"
+      version = "~> 3.3"
+    }
   }
 
   # No backend block → state is stored locally in terraform.tfstate (gitignored).
