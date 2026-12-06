@@ -7,11 +7,12 @@ TAG   ?= $(shell git rev-parse --short HEAD)$(shell [ -z "$$(git status --porcel
 
 CLUSTER ?= payments
 MANIFESTS := platform/local/manifests
+TF        := terraform -chdir=platform/local/terraform
 
-.PHONY: help test build run cluster stop start destroy import deploy undeploy
+.PHONY: help test build run cluster stop start destroy platform platform-plan platform-test import deploy undeploy
 
 help: ## List targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-8s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
 
 test: ## Format check, lint and tests for the API
 	cd app && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
@@ -39,17 +40,36 @@ stop: ## Stop the cluster, keeping its state (frees RAM)
 start: ## Start a stopped cluster
 	k3d cluster start $(CLUSTER)
 
+# The Terraform state still lists the old cluster's objects afterwards. That's
+# fine: the next `make platform` finds them missing and creates them again.
 destroy: ## Delete the cluster and everything in it
 	k3d cluster delete $(CLUSTER)
+
+# ---- platform (Terraform: namespaces, later operators and monitoring) -------
+
+platform: ## Create/update the platform in the cluster (shows the plan, asks before applying)
+	$(TF) init -input=false
+	$(TF) apply
+
+platform-plan: ## Show what `make platform` would change, without changing anything
+	$(TF) init -input=false
+	$(TF) plan
+
+platform-test: ## Run the Terraform tests (mocked provider, no cluster needed)
+	$(TF) init -input=false
+	$(TF) fmt -check -recursive
+	$(TF) validate
+	$(TF) test
+
+# ---- app (plain YAML; namespaces come from `make platform`) ------------------
 
 import: build ## Build the image and copy it into the cluster's nodes
 	k3d image import $(IMAGE):$(TAG) --cluster $(CLUSTER)
 
-deploy: import ## Build, import and deploy the API to the cluster, wait for rollout
-	kubectl apply -f $(MANIFESTS)/namespace.yaml
+deploy: import ## Build, import and deploy the API (run `make platform` first)
 	sed 's|__TAG__|$(TAG)|' $(MANIFESTS)/deployment.yaml | kubectl apply -f -
 	kubectl apply -f $(MANIFESTS)/service.yaml -f $(MANIFESTS)/ingress.yaml
 	kubectl -n payments rollout status deployment/payments-api --timeout=120s
 
-undeploy: ## Remove the API (deletes the payments namespace and everything in it)
-	kubectl delete namespace payments --ignore-not-found
+undeploy: ## Remove the API's objects (the namespace stays: Terraform owns it)
+	kubectl -n payments delete deployment,service,ingress payments-api --ignore-not-found

@@ -19,13 +19,14 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 
 ## Run it locally
 
-Requirements: Docker, k3d, kubectl, Rust. Development happens on Linux (WSL 2 Ubuntu, see [`docs/notes/Learning/WSL dev setup.md`](docs/notes/Learning/WSL%20dev%20setup.md)).
+Requirements: Docker, k3d, kubectl, Terraform, Rust. Development happens on Linux (WSL 2 Ubuntu, see [`docs/notes/Learning/WSL dev setup.md`](docs/notes/Learning/WSL%20dev%20setup.md)).
 
 ### On a local Kubernetes cluster
 
 ```bash
 make cluster     # k3d cluster "payments": 1 server + 1 agent node
-make deploy      # build the image, import it into the nodes, apply the manifests
+make platform    # Terraform: namespaces (later: database operator, monitoring)
+make deploy      # build the image, import it into the nodes, apply the app manifests
 
 curl -k https://payments.localhost/healthz/live
 curl -k -X POST https://payments.localhost/v1/payments \
