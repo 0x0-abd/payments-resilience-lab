@@ -1,0 +1,7 @@
+# Only Cargo.toml, Cargo.lock and src/ are needed to build the image.
+# Keeps the build context small (target/ is gigabytes) and avoids invalidating
+# Docker's cache when unrelated files change.
+target/
+tests/
+Dockerfile
+.dockerignore
