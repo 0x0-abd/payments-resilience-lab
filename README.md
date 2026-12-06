@@ -4,7 +4,7 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 
 > **Status:** the AWS layer is designed and validated, not deployed. The working system runs on k3d (local Kubernetes).
 >
-> Work in progress: Phase 1 of 7 (service and cluster). See [Roadmap](#roadmap).
+> Work in progress: Phase 1 of 7 done (API running on k3d). See [Roadmap](#roadmap).
 
 ## What's in the repo
 
@@ -21,7 +21,26 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 
 Requirements: Docker, k3d, kubectl, Rust. Development happens on Linux (WSL 2 Ubuntu, see [`docs/notes/Learning/WSL dev setup.md`](docs/notes/Learning/WSL%20dev%20setup.md)).
 
-Run the API on its own (no cluster yet):
+### On a local Kubernetes cluster
+
+```bash
+make cluster     # k3d cluster "payments": 1 server + 1 agent node
+make deploy      # build the image, import it into the nodes, apply the manifests
+
+curl -k https://payments.localhost/healthz/live
+curl -k -X POST https://payments.localhost/v1/payments \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: demo-1' \
+  -d '{"amount_minor": 1999, "currency": "EUR", "card_number": "4111111111111111"}'
+
+make destroy     # delete the cluster
+```
+
+`-k` accepts Traefik's self-signed default certificate (cert-manager with an internal CA comes in Phase 4). `make help` lists all targets.
+
+Payments are kept in memory until Phase 2 adds PostgreSQL, so the API runs as one replica and a restart clears them.
+
+### Without a cluster
 
 ```bash
 cd app
@@ -36,11 +55,9 @@ curl -X POST localhost:8080/v1/payments \
 
 Only test card numbers are ever used. The API never logs a full card number, and a test checks this.
 
-*Cluster instructions (`make cluster`, `make deploy`) come later in Phase 1.*
-
 ## Roadmap
 
-- [ ] **Phase 1:** service and cluster: Rust API, container image, k3d, plain YAML deploy
+- [x] **Phase 1:** service and cluster: Rust API, container image, k3d, plain YAML deploy
 - [ ] **Phase 2:** Terraform + Helm, PostgreSQL (CloudNativePG), Prometheus/Grafana/Loki, first SLO
 - [ ] **Phase 3:** CI/CD: tests, Trivy, SBOM, image signing, Terraform checks, Renovate
 - [ ] **Phase 4:** security controls: Vault transit encryption, TLS, default-deny NetworkPolicies, Kyverno

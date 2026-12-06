@@ -8,7 +8,7 @@ Small payments API on k3d, wrapped in the controls a regulated EU fintech expect
 
 ## Phases
 
-- [ ] [[Phase 1 — Service and cluster]]
+- [x] [[Phase 1 — Service and cluster]]
 - [ ] [[Phase 2 — Terraform and observability]]
 - [ ] [[Phase 3 — CI-CD]]
 - [ ] [[Phase 4 — Security controls]]
@@ -39,5 +39,5 @@ Minimum strong version if time runs out: Phases 1–3 + 5 + control matrix.
 ## Elsewhere
 
 - Work log: `Log/` (one note per day)
-- Learning: [[Kubernetes]], [[Kubernetes probes]], [[IDs and keys]]
+- Learning: [[Kubernetes]], [[Kubernetes probes]], [[Deployments and self-healing]], [[IDs and keys]]
 - Claude context (local only): [[HANDOFF]], [[project-plan]], [[compliance-guide]]
