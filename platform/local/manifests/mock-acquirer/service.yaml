@@ -1,0 +1,17 @@
+# The address the payments API calls: http://mock-acquirer.acquirer.svc:8080
+# No Ingress: a third party our API reaches from inside the cluster only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: mock-acquirer
+  namespace: acquirer
+  labels:
+    app.kubernetes.io/name: mock-acquirer
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: mock-acquirer
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

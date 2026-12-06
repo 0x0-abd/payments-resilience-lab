@@ -40,7 +40,7 @@ Originally "decide by Phase 6", moved to **Phase 2**: the SLO test needs a depen
   - our default-deny rules (Phase 4) need an explicit egress rule from `payments` to `acquirer`;
   - outage drills (`kubectl -n acquirer scale deploy/mock-acquirer --replicas=0`) never touch our resources;
   - it gets its own entry in `compliance/third-parties.md`, with an exit plan.
-- **Admin endpoints on a separate port, 8081.** NetworkPolicies filter ports, not paths. Then the API can be allowed to reach 8080 only, so it can't change faults. Only an operator (kubectl port-forward) or the k6 test can. Same reasoning as the metrics-port item in [[Backlog]].
+- **Admin endpoints on a separate port, 8081, listening on `127.0.0.1` inside the pod.** No other pod can reach it, not even the API, so nothing needs a NetworkPolicy for it. The only way in is `kubectl port-forward` (`make acquirer-forward`), which itself needs Kubernetes permission (`pods/portforward`). The k6 test (run from the laptop) uses the same port-forward. Same "separate port" reasoning as the metrics-port item in [[Backlog]].
 - PSA `restricted` on the namespace, the same security context as the API, and the same distroless image pattern.
 
 ### API

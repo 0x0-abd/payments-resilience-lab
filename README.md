@@ -11,6 +11,7 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 | Path | What |
 |---|---|
 | `app/` | Rust (`axum`) payments API and its Dockerfile. One image, used everywhere |
+| `mock-acquirer/` | Simulated card acquirer (third party) with switchable faults, for outage and reconciliation tests |
 | `platform/local/` | Local platform on k3d: cluster config, manifests, then Terraform + Helm |
 | `infra/aws/` | AWS production design in Terraform, validated without an AWS account |
 | `.github/workflows/` | CI: tests, image scanning, signing, Terraform checks |

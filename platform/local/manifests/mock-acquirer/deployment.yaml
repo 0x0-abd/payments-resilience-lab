@@ -1,0 +1,81 @@
+# The mock acquirer: a simulated third party, in its own namespace.
+# See docs/notes/Decisions/Mock acquirer design.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mock-acquirer
+  namespace: acquirer
+  labels:
+    app.kubernetes.io/name: mock-acquirer
+spec:
+  # ONE replica: authorizations are kept in memory, so a second pod would have
+  # its own records and a lookup could miss an authorization.
+  replicas: 1
+  revisionHistoryLimit: 5
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mock-acquirer
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mock-acquirer
+    spec:
+      # An "ambiguous" request hangs 15 s; 30 s lets it finish during shutdown.
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: acquirer
+          # __TAG__ is replaced with the git commit by `make acquirer-deploy`.
+          image: mock-acquirer:__TAG__
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+            # The fault panel (8081) is deliberately not listed: it listens on
+            # 127.0.0.1 inside the pod, reachable only via `kubectl port-forward`.
+          env:
+            - name: LISTEN_ADDR
+              value: "0.0.0.0:8080"
+            - name: ADMIN_ADDR
+              value: "127.0.0.1:8081"
+            - name: SHUTDOWN_DRAIN_SECS
+              value: "2"
+            - name: RUST_LOG
+              value: "info"
+          readinessProbe:
+            httpGet:
+              path: /healthz/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          livenessProbe:
+            httpGet:
+              path: /healthz/live
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 20m
+              memory: 16Mi
+            limits:
+              cpu: 250m
+              memory: 64Mi
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]

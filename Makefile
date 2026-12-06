@@ -1,21 +1,28 @@
 # Run `make help` for the list of targets.
 
-IMAGE ?= payments-api
 # Images are tagged with the git commit, never `latest`, so every running pod
-# maps to an exact commit. Uncommitted or untracked files under app/ add `-dirty`.
-TAG   ?= $(shell git rev-parse --short HEAD)$(shell [ -z "$$(git status --porcelain -- app)" ] || echo -dirty)
+# maps to an exact commit. Uncommitted or untracked files in the service's
+# folder add `-dirty`. $(call tag,<folder>) gives the tag for one service.
+tag = $(shell git rev-parse --short HEAD)$(shell [ -z "$$(git status --porcelain -- $(1))" ] || echo -dirty)
 
-CLUSTER ?= payments
+IMAGE     ?= payments-api
+TAG       ?= $(call tag,app)
+ACQ_IMAGE ?= mock-acquirer
+ACQ_TAG   ?= $(call tag,mock-acquirer)
+
+CLUSTER   ?= payments
 MANIFESTS := platform/local/manifests
 TF        := terraform -chdir=platform/local/terraform
 
-.PHONY: help test build run cluster stop start destroy platform platform-plan platform-test import deploy undeploy
+.PHONY: help test build run cluster stop start destroy platform platform-plan platform-test \
+        import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward
 
 help: ## List targets
-	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
 
-test: ## Format check, lint and tests for the API
+test: ## Format check, lint and tests for the API and the mock acquirer
 	cd app && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
+	cd mock-acquirer && cargo fmt --check && cargo clippy --all-targets -- -D warnings && cargo test
 
 build: ## Build the API image, tagged with the git commit
 	docker build -t $(IMAGE):$(TAG) app
@@ -24,7 +31,7 @@ build: ## Build the API image, tagged with the git commit
 # --stop-timeout: how long `docker stop` waits after SIGTERM before SIGKILL.
 # Docker's default here is ~3 s, shorter than our 5 s drain, so set it to the
 # same 30 s Kubernetes gives a pod (terminationGracePeriodSeconds).
-run: build ## Run the image locally on port 8080 (Ctrl-C stops it)
+run: build ## Run the API image locally on port 8080 (Ctrl-C stops it)
 	docker run --rm -it -p 8080:8080 --stop-timeout 30 --name payments-api $(IMAGE):$(TAG)
 
 # ---- local cluster (k3d) ----------------------------------------------------
@@ -61,15 +68,36 @@ platform-test: ## Run the Terraform tests (mocked provider, no cluster needed)
 	$(TF) validate
 	$(TF) test
 
-# ---- app (plain YAML; namespaces come from `make platform`) ------------------
+# ---- payments API (plain YAML; namespaces come from `make platform`) --------
 
-import: build ## Build the image and copy it into the cluster's nodes
+import: build ## Build the API image and copy it into the cluster's nodes
 	k3d image import $(IMAGE):$(TAG) --cluster $(CLUSTER)
 
 deploy: import ## Build, import and deploy the API (run `make platform` first)
-	sed 's|__TAG__|$(TAG)|' $(MANIFESTS)/deployment.yaml | kubectl apply -f -
-	kubectl apply -f $(MANIFESTS)/service.yaml -f $(MANIFESTS)/ingress.yaml
+	sed 's|__TAG__|$(TAG)|' $(MANIFESTS)/payments-api/deployment.yaml | kubectl apply -f -
+	kubectl apply -f $(MANIFESTS)/payments-api/service.yaml -f $(MANIFESTS)/payments-api/ingress.yaml
 	kubectl -n payments rollout status deployment/payments-api --timeout=120s
 
 undeploy: ## Remove the API's objects (the namespace stays: Terraform owns it)
 	kubectl -n payments delete deployment,service,ingress payments-api --ignore-not-found
+
+# ---- mock acquirer (simulated third party, namespace `acquirer`) ------------
+
+acquirer-build: ## Build the mock acquirer image
+	docker build -t $(ACQ_IMAGE):$(ACQ_TAG) mock-acquirer
+	@echo "built $(ACQ_IMAGE):$(ACQ_TAG)"
+
+acquirer-deploy: acquirer-build ## Build, import and deploy the mock acquirer
+	k3d image import $(ACQ_IMAGE):$(ACQ_TAG) --cluster $(CLUSTER)
+	sed 's|__TAG__|$(ACQ_TAG)|' $(MANIFESTS)/mock-acquirer/deployment.yaml | kubectl apply -f -
+	kubectl apply -f $(MANIFESTS)/mock-acquirer/service.yaml
+	kubectl -n acquirer rollout status deployment/mock-acquirer --timeout=120s
+
+acquirer-undeploy: ## Remove the mock acquirer's objects
+	kubectl -n acquirer delete deployment,service mock-acquirer --ignore-not-found
+
+# localhost:8180 → the acquirer's API (8080), localhost:8181 → its fault panel (8081).
+# The fault panel listens on 127.0.0.1 inside the pod, so port-forward is the
+# only way in. Leave it running in its own terminal; Ctrl-C closes it.
+acquirer-forward: ## Forward the acquirer to localhost: 8180 API, 8181 fault panel (keep running)
+	kubectl -n acquirer port-forward deployment/mock-acquirer 8180:8080 8181:8081
