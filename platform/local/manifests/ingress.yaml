@@ -1,0 +1,34 @@
+# An Ingress is a routing rule for the ingress controller (Traefik in k3s):
+# "requests for this host and path go to this Service".
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: payments-api
+  namespace: payments
+  annotations:
+    # HTTPS only (port 443). Until cert-manager (Phase 4), Traefik serves
+    # its self-signed default certificate, so use `curl -k`.
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+    traefik.ingress.kubernetes.io/router.tls: "true"
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: payments.localhost
+      http:
+        # Only the API and health paths. /metrics is deliberately not routed:
+        # only Prometheus inside the cluster should read it.
+        paths:
+          - path: /v1
+            pathType: Prefix
+            backend:
+              service:
+                name: payments-api
+                port:
+                  name: http
+          - path: /healthz
+            pathType: Prefix
+            backend:
+              service:
+                name: payments-api
+                port:
+                  name: http

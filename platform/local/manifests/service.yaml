@@ -1,0 +1,18 @@
+# A Service gives a stable name and virtual IP to a changing set of pods.
+# Pods come and go with new IPs; `payments-api.payments.svc:8080` stays.
+# Only pods that are Ready (readiness probe passing) receive traffic.
+apiVersion: v1
+kind: Service
+metadata:
+  name: payments-api
+  namespace: payments
+  labels:
+    app.kubernetes.io/name: payments-api
+spec:
+  type: ClusterIP                  # reachable inside the cluster only
+  selector:
+    app.kubernetes.io/name: payments-api   # send to pods with this label
+  ports:
+    - name: http
+      port: 8080                   # the Service's port
+      targetPort: http             # the container port named "http"

@@ -1,0 +1,34 @@
+# Local Kubernetes cluster: k3s (a small Kubernetes distribution) running
+# inside Docker containers, one container per node.
+#   make cluster   → create it (k3d cluster create --config this-file)
+#   make destroy   → delete it
+apiVersion: k3d.io/v1alpha5
+kind: Simple
+metadata:
+  name: payments
+
+# Pinned k3s version (Kubernetes 1.37), matching the kubectl client (1.37).
+# kubectl officially supports only one minor version of skew from the server.
+image: rancher/k3s:v1.37.3-k3s1
+
+# 1 server node runs the control plane (API server, scheduler, etcd/sqlite)
+# and can also run pods. 1 agent node only runs pods. Two nodes let us see
+# pods spread across nodes, and later test losing a node.
+servers: 1
+agents: 1
+
+ports:
+  # k3d puts a load balancer container (nginx) in front of the nodes.
+  # Host 127.0.0.1:443 → load balancer :443 → Traefik ingress inside the cluster.
+  # Bound to 127.0.0.1 only, so the API isn't reachable from your network.
+  - port: 127.0.0.1:443:443
+    nodeFilters:
+      - loadbalancer
+
+options:
+  k3d:
+    wait: true          # return only when the nodes are up
+  kubeconfig:
+    # Add the cluster to ~/.kube/config and make it kubectl's current context.
+    updateDefaultKubeconfig: true
+    switchCurrentContext: true

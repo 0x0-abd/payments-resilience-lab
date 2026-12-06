@@ -1,0 +1,86 @@
+# A Deployment keeps N identical pods running from one pod template, and
+# replaces them gradually (rolling update) when the template changes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payments-api
+  namespace: payments
+  labels:
+    app.kubernetes.io/name: payments-api
+spec:
+  # ONE replica while payments are stored in memory: each pod has its own
+  # store, so with two pods a GET could miss a payment the other pod created,
+  # and idempotency would only hold per pod. Phase 2 (Postgres) raises this.
+  replicas: 1
+  revisionHistoryLimit: 5          # old ReplicaSets kept for `kubectl rollout undo`
+  selector:
+    matchLabels:                   # which pods belong to this Deployment
+      app.kubernetes.io/name: payments-api
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1                  # start one new pod first...
+      maxUnavailable: 0            # ...and remove an old one only when the new one is Ready
+  template:                        # the pod blueprint
+    metadata:
+      labels:
+        app.kubernetes.io/name: payments-api
+    spec:
+      # Time between SIGTERM and SIGKILL. Must exceed:
+      #   SHUTDOWN_DRAIN_SECS (5) + REQUEST_TIMEOUT_MS (10 s) + margin
+      terminationGracePeriodSeconds: 30
+      # The API never calls the Kubernetes API, so don't give it a token.
+      # (Phase 4's Vault login will use a dedicated projected token instead.)
+      automountServiceAccountToken: false
+      securityContext:             # pod level: applies to all containers
+        runAsNonRoot: true         # kubelet refuses to start a container as UID 0
+        runAsUser: 65532           # distroless "nonroot" user
+        runAsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault     # the runtime's default syscall filter
+      containers:
+        - name: api
+          # __TAG__ is replaced with the git commit by `make deploy`.
+          image: payments-api:__TAG__
+          # The image is copied into the nodes by `make import`; there's no
+          # registry to pull from. Never → a clear ErrImageNeverPull if missing.
+          imagePullPolicy: Never
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            - name: LISTEN_ADDR
+              value: "0.0.0.0:8080"
+            - name: REQUEST_TIMEOUT_MS
+              value: "10000"
+            - name: SHUTDOWN_DRAIN_SECS
+              value: "5"
+            - name: RUST_LOG
+              value: "info"
+          # See docs/notes/Design/API health and shutdown.md
+          readinessProbe:          # failing → removed from the Service, no restart
+            httpGet:
+              path: /healthz/ready
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 2
+          livenessProbe:           # failing → container restarted
+            httpGet:
+              path: /healthz/live
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+            failureThreshold: 3
+          resources:
+            requests:              # reserved for scheduling: the node must have this free
+              cpu: 50m             # 0.05 CPU
+              memory: 32Mi
+            limits:                # hard caps
+              cpu: 500m            # throttled above this
+              memory: 128Mi        # killed (OOMKilled) above this
+          securityContext:         # container level
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true   # the app writes nothing to disk
+            capabilities:
+              drop: ["ALL"]
