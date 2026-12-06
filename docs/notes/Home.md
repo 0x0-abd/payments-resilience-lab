@@ -39,5 +39,5 @@ Minimum strong version if time runs out: Phases 1–3 + 5 + control matrix.
 ## Elsewhere
 
 - Work log: `Log/` (one note per day)
-- Learning: [[Kubernetes]], [[Kubernetes probes]]
+- Learning: [[Kubernetes]], [[Kubernetes probes]], [[IDs and keys]]
 - Claude context (local only): [[HANDOFF]], [[project-plan]], [[compliance-guide]]

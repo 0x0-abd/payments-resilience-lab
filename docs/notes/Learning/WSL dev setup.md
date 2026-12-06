@@ -137,7 +137,7 @@ These are official install scripts piped into bash. Fine for a lab, but they're 
 
 ## G. Smoke test
 
-- [ ] ```bash
+- [x] ```bash
   docker run --rm hello-world
   k3d cluster create smoke --agents 1
   kubectl get nodes          # 2 nodes Ready
@@ -149,8 +149,8 @@ These are official install scripts piped into bash. Fine for a lab, but they're 
 
 - [ ] After a day or two of working from `~/code`, delete `C:\Users\night\Desktop\Big Org Revamp\Code\GitHub\payments-resilience-lab`. Until then, **don't edit it**, or the two copies will drift apart.
 - [ ] Optional: uninstall the Windows `k3d` (`winget uninstall k3d.k3d`). It's unused now.
-- [ ] Remove the `W:` drive mapping left from the Obsidian attempt: PowerShell `net use W: /delete`
-- [ ] Optional: in Obsidian, remove the `W:\...` and `\\wsl.localhost\...` vault entries (or uninstall Obsidian)
+- [x] Remove the `W:` drive mapping left from the Obsidian attempt: PowerShell `net use W: /delete`
+- [x] Optional: in Obsidian, remove the `W:\...` and `\\wsl.localhost\...` vault entries (or uninstall Obsidian)
 
 ## Gotchas
 
