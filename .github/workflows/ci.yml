@@ -1,0 +1,75 @@
+# CI: runs on every pull request and on every push to develop.
+# A pull request can only merge when these checks pass (ruleset on develop).
+#
+# Third-party actions are pinned to a full commit hash, not a tag: a tag can
+# be moved to different code (the tj-actions incident, 2025); a hash can't.
+# Renovate updates the hashes. See docs/notes/Decisions/CI-CD toolchain.md.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+# Least privilege: by default every job can only read the repository.
+# Jobs that publish or sign ask for more, explicitly.
+permissions:
+  contents: read
+
+# A new push to the same branch or PR cancels the run that's still going.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: rust (fmt, clippy, tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    # A throwaway Postgres for the API's integration tests, same version as
+    # the cluster's. Published on 127.0.0.1:55432: the address the tests use
+    # by default (app/tests/common/mod.rs), as with `make test-db` locally.
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_PASSWORD: test
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 15
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false   # don't leave the token in .git/config
+
+      # Installs the version in rust-toolchain.toml (with clippy and rustfmt),
+      # so it's a visible step rather than a side effect of the first cargo call.
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      # Caches compiled dependencies between runs (minutes → seconds).
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            app -> target
+            mock-acquirer -> target
+
+      - name: payments-api
+        working-directory: app
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: mock-acquirer
+        working-directory: mock-acquirer
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked

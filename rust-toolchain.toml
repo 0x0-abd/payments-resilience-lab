@@ -1,0 +1,6 @@
+# The Rust version for local builds and CI (rustup reads this file in any
+# subdirectory). Keep it equal to the `rust:` base image in the Dockerfiles.
+[toolchain]
+channel = "1.100"
+components = ["clippy", "rustfmt"]
+profile = "minimal"
