@@ -19,4 +19,4 @@ None.
 
 | Date | What | Result |
 |---|---|---|
-| 2026-12-07 | Demo PR adding `smallvec` 0.6.13 (RUSTSEC-2021-0003, CVE-2021-25900, CVSS 9.8) to prove the gate works | see `compliance/evidence/phase-3/` |
+| 2026-12-07 | Demo PR #3 adding `smallvec` 0.6.13 (RUSTSEC-2021-0003, CVE-2021-25900, CVSS 9.8) to prove the gate works | `deps (cargo-deny mock-acquirer)` failed; not merged. See `compliance/evidence/phase-3/vulnerable-crate-pr.md` |
