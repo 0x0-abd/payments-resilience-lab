@@ -4,7 +4,7 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 
 > **Status:** the AWS layer is designed and validated, not deployed. The working system runs on k3d (local Kubernetes).
 >
-> Work in progress: Phase 1 of 7 done (API running on k3d). See [Roadmap](#roadmap).
+> Work in progress: Phase 2 of 7 done (Postgres, observability and a tested SLO on k3d). See [Roadmap](#roadmap).
 
 ## What's in the repo
 
@@ -76,7 +76,7 @@ Only test card numbers are ever used. The API never logs a full card number, and
 ## Roadmap
 
 - [x] **Phase 1:** service and cluster: Rust API, container image, k3d, plain YAML deploy
-- [ ] **Phase 2:** Terraform + Helm, PostgreSQL (CloudNativePG), Prometheus/Grafana/Loki, first SLO
+- [x] **Phase 2:** Terraform + Helm, PostgreSQL (CloudNativePG), Prometheus/Grafana/Loki, first SLO (evidence: [`compliance/evidence/phase-2/`](compliance/evidence/phase-2/slo-k6-run.md))
 - [ ] **Phase 3:** CI/CD: tests, Trivy, SBOM, image signing, Terraform checks, Renovate
 - [ ] **Phase 4:** security controls: Vault transit encryption, TLS, default-deny NetworkPolicies, Kyverno
 - [ ] **Phase 5:** resilience and evidence: Velero + Object Lock backups, DR drill, postmortem, control matrix

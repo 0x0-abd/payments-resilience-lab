@@ -165,12 +165,14 @@ This is the method from Google's *SRE Workbook*, chapter "Alerting on SLOs". Eac
 
 Both severities use the same alert name, `PaymentsSLOBudgetBurn`, with labels `severity` / `sloth_severity` = `page` or `ticket`, so Alertmanager can route them differently later.
 
-**Worked example** (mock acquirer `error_rate` 0.7, steady traffic, everything good before):
+**Worked example** (mock acquirer `error_rate` 0.7, steady traffic, at least an hour of good history before):
 - **Bad ratio:** a request ends pending only if all 3 attempts fail: 0.7³ ≈ **34 %**. Burn rate ≈ **69**.
 - **After 1–2 min:** the 5 m ratio is above 7.2 %.
 - **After ~13 min:** the 1 h ratio reaches 7.2 % (34 % × 13/60 ≈ 7.4 %), and the **page alert fires**.
 - **The 6 h / 30 min pair** needs 3 % over 6 h, which takes about 32 min at 34 %. So it fires later; the 1 h pair wins for a fast burn.
-- **After the reset** (`error_rate` 0): the 5 m ratio drops below 7.2 % within ~5 min, and the page alert clears, even though the 1 h ratio is still high. That's the short window doing its job.
+- **After the reset** (`error_rate` 0): the 5 m ratio drops below 7.2 % within ~5 min, so the **1 h / 5 m pair** stops firing, even though the 1 h ratio is still high. That's the short window doing its job.
+- **But the page alert as a whole stays up for ~30 min more.** It's an OR of two pairs. By the end of the outage, the slower **6 h / 30 min pair** has also been triggered, and it fires until the outage leaves the 30-minute window. Likewise the **ticket** alert (1 d / 2 h) stays up for about 2 hours. That's intended: a slow-burn alert should stay up until the budget impact has passed. (Corrected 2026-12-07 after the first full k6 run; the first version of this note said the page alert clears after ~5 min.)
+- **On a short history it fires much sooner.** In the first full k6 run Prometheus had just been emptied, so the 1 h window held only ~5 min of good traffic, and the page alert fired **1 min 40 s** after the fault. Same rule, different history. Evidence: `compliance/evidence/phase-2/slo-k6-run.md`.
 
 ## The dashboard
 
