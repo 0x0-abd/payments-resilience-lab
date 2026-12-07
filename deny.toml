@@ -1,0 +1,50 @@
+# cargo-deny: supply-chain checks for both Rust crates (app/, mock-acquirer/).
+# Run with `make deny`; CI runs the same. Decision: docs/notes/Decisions/CI-CD toolchain.md
+#
+# Four checks:
+#   advisories  known vulnerabilities (and unmaintained/yanked crates) from the
+#               RustSec advisory database: the Phase 3 "done when"
+#   licenses    every dependency's licence must be on the allow-list below
+#   bans        duplicate versions of the same crate (warning only)
+#   sources     crates may only come from crates.io: no git repos, no other
+#               registries
+
+[graph]
+# Check the platforms we build for, not every platform a crate supports.
+targets = ["x86_64-unknown-linux-gnu"]
+
+[advisories]
+# Any advisory fails the check. To accept one, add its id here WITH a reason
+# and a date, and record it in compliance/vuln-log.md, e.g.
+#   { id = "RUSTSEC-0000-0000", reason = "not reachable: ... (2026-12-07)" },
+ignore = []
+
+[licenses]
+# Permissive licences only. Copyleft (GPL, LGPL, AGPL) would add obligations
+# to a product that ships this code, so it isn't allowed without review.
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "Unicode-3.0",          # Unicode data tables (icu_*, unicode-*)
+    "CDLA-Permissive-2.0",  # Mozilla's root certificate list (webpki-roots)
+]
+confidence-threshold = 0.8
+# One allow-list for two crates: a licence only the other crate uses isn't a problem.
+unused-allowed-license = "allow"
+
+[licenses.private]
+# Our own crates are `publish = false`: they have no licence to check.
+ignore = true
+
+[bans]
+multiple-versions = "warn"   # e.g. two versions of `hashbrown`: bloat, not a risk
+wildcards = "deny"           # no `version = "*"` dependencies
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
