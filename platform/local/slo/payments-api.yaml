@@ -1,0 +1,53 @@
+# SLO for the payments API, as code. Sloth turns this into Prometheus
+# recording and burn-rate alert rules: `make slo` writes
+# ../manifests/payments-api/slo-rules.yaml (generated, never edit by hand).
+#
+# Full explanation: docs/notes/Design/Payments SLO.md
+#
+# SLI decided 2026-12-07:
+#   good  = POST /v1/payments answered 201: the client got a final outcome
+#           (authorized, declined or failed)
+#   bad   = 202 (still pending: the acquirer didn't answer) or any 5xx
+#   not counted = 4xx: the client sent an invalid request; not our failure
+# Probes and scrapes never appear in this metric (routes::ops).
+#
+# Known gaps: requests that never reach a pod (Traefik 503 with no ready pod)
+# aren't counted; a client retrying a pending payment counts each retry.
+apiVersion: sloth.slok.dev/v1
+kind: PrometheusServiceLevel
+metadata:
+  name: payments-api
+  namespace: payments
+spec:
+  service: payments-api
+  labels:
+    owner: payments
+  slos:
+    - name: payment-final-answer
+      # 99.5% over 30 days (Sloth's default window) = an error budget of 0.5%.
+      # Prometheus keeps only 3 days here, so long-window numbers cover at
+      # most 3 days; the burn-rate alerts use windows of 3 days or less.
+      objective: 99.5
+      description: "POST /v1/payments gives the client a final outcome (201), not pending (202) or an error (5xx)."
+      sli:
+        events:
+          # `or vector(0)`: a counter only exists once it has counted something.
+          # Until the first 202 or 5xx there is no "bad" series at all, sum()
+          # of nothing is empty (not 0), and every SLO number would be empty.
+          errorQuery: (sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[{{.window}}])) or vector(0))
+          totalQuery: sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[{{.window}}]))
+      alerting:
+        name: PaymentsSLOBudgetBurn
+        labels:
+          category: payments
+        annotations:
+          summary: "Payments are using their error budget too fast: too many pending or failed requests."
+          description: "Look at the Payments SLO dashboard: pending (202) means the acquirer isn't answering; 5xx points at the API or the database."
+        # Page: fast burn (budget gone in ~2 days). Wake someone up.
+        pageAlert:
+          labels:
+            severity: page
+        # Ticket: slow burn (budget gone in ~10 days). Fix during work hours.
+        ticketAlert:
+          labels:
+            severity: ticket

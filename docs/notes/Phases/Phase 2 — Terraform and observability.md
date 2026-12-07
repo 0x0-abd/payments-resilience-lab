@@ -13,10 +13,10 @@ finished:
 
 ## Tasks
 
-- [ ] Terraform in `platform/local/` with `helm` + `kubernetes` providers
-- [ ] Mock acquirer service in the `acquirer` namespace ([[Mock acquirer design]])
-- [ ] kube-prometheus-stack
-- [ ] Loki
+- [x] Terraform in `platform/local/` with `helm` + `kubernetes` providers
+- [x] Mock acquirer service in the `acquirer` namespace ([[Mock acquirer design]])
+- [x] kube-prometheus-stack
+- [x] Loki
 - [ ] SLO + burn-rate alerts (Sloth or Pyrra)
 - [ ] Grafana dashboard for the SLO
 - [ ] k6 script that moves the SLO

@@ -35,6 +35,7 @@ Minimum strong version if time runs out: Phases 1–3 + 5 + control matrix.
 
 - [[API architecture]]: components, ports, request sequence, data model, NetworkPolicy allow-list
 - [[API health and shutdown]]: liveness/readiness, graceful shutdown, timing budget
+- [[Payments SLO]]: SLI definition, assumptions and limits, burn-rate alerts, dashboard
 
 ## Elsewhere
 

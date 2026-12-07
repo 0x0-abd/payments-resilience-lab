@@ -15,13 +15,19 @@ ACQ_TAG   ?= $(call tag,mock-acquirer)
 TEST_DB       := payments-test-db
 TEST_DB_IMAGE := postgres:18.7-alpine
 
+# Sloth turns the SLO spec into Prometheus rules. Run from its image: nothing
+# to install.
+SLOTH_IMAGE := ghcr.io/slok/sloth:v0.16.0
+SLO_SPEC    := platform/local/slo/payments-api.yaml
+SLO_RULES   := platform/local/manifests/payments-api/slo-rules.yaml
+
 CLUSTER   ?= payments
 MANIFESTS := platform/local/manifests
 TF        := terraform -chdir=platform/local/terraform
 
 .PHONY: help test build run cluster stop start destroy platform platform-plan platform-test \
         import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward \
-        test-db test-db-stop db-delete grafana prometheus
+        test-db test-db-stop db-delete grafana prometheus slo slo-check
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -97,14 +103,29 @@ deploy: import ## Deploy the database and the API (run `make platform` first)
 	kubectl -n payments wait cluster/payments-db --for=condition=Ready --timeout=300s
 	sed 's|__TAG__|$(TAG)|' $(MANIFESTS)/payments-api/deployment.yaml | kubectl apply -f -
 	kubectl apply -f $(MANIFESTS)/payments-api/service.yaml -f $(MANIFESTS)/payments-api/ingress.yaml \
-	  -f $(MANIFESTS)/payments-api/servicemonitor.yaml
+	  -f $(MANIFESTS)/payments-api/servicemonitor.yaml -f $(SLO_RULES)
+	@# Grafana loads any ConfigMap labelled grafana_dashboard=1 (any namespace).
+	kubectl -n payments create configmap payments-slo-dashboard \
+	  --from-file=$(MANIFESTS)/payments-api/dashboard-slo.json --dry-run=client -o yaml \
+	  | kubectl label --local -f - grafana_dashboard=1 -o yaml | kubectl apply -f -
 	kubectl -n payments rollout status deployment/payments-api --timeout=120s
 
 undeploy: ## Remove the API's objects; the database stays (see db-delete)
-	kubectl -n payments delete deployment,service,ingress,servicemonitor payments-api --ignore-not-found
+	kubectl -n payments delete deployment,service,ingress,servicemonitor,prometheusrule payments-api --ignore-not-found
+	kubectl -n payments delete configmap payments-slo-dashboard --ignore-not-found
 
 # Grafana and Prometheus aren't on the Ingress: reach them through a tunnel to
 # 127.0.0.1 only. Grafana's admin password is generated into a Secret.
+# The rules file is generated and committed, so a review shows exactly which
+# alerts change. Never edit it by hand: change the spec and run `make slo`.
+slo: ## Regenerate the SLO rules from the Sloth spec
+	docker run --rm -v $(CURDIR)/$(dir $(SLO_SPEC)):/slo:ro $(SLOTH_IMAGE) \
+	  generate -i /slo/$(notdir $(SLO_SPEC)) > $(SLO_RULES)
+
+slo-check: ## Fail if the committed SLO rules don't match the spec (for CI)
+	docker run --rm -v $(CURDIR)/$(dir $(SLO_SPEC)):/slo:ro $(SLOTH_IMAGE) \
+	  generate -i /slo/$(notdir $(SLO_SPEC)) | diff -u $(SLO_RULES) - && echo "SLO rules up to date"
+
 grafana: ## Open Grafana on http://localhost:3000 (prints the admin password)
 	@printf 'user: admin\npassword: '; kubectl -n observability get secret kube-prometheus-stack-grafana \
 	  -o jsonpath='{.data.admin-password}' | base64 -d; echo
