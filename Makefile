@@ -27,7 +27,7 @@ TF        := terraform -chdir=platform/local/terraform
 
 .PHONY: help test build run cluster stop start destroy platform platform-plan platform-test \
         import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward \
-        test-db test-db-stop db-delete grafana prometheus slo slo-check load-slo
+        test-db test-db-stop db-delete grafana prometheus slo slo-check load-slo deny
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -46,6 +46,12 @@ test-db: ## Start the throwaway test Postgres (port 55432)
 
 test-db-stop: ## Stop and delete the test Postgres
 	docker stop $(TEST_DB)
+
+# Supply-chain checks (deny.toml): known vulnerabilities, licences, sources.
+# Install once: cargo install --locked cargo-deny
+deny: ## Check both crates' dependencies with cargo-deny
+	cargo deny --manifest-path app/Cargo.toml check
+	cargo deny --manifest-path mock-acquirer/Cargo.toml check
 
 build: ## Build the API image, tagged with the git commit
 	docker build -t $(IMAGE):$(TAG) app

@@ -73,3 +73,23 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
+
+  # Supply chain: known vulnerabilities (RustSec), licences, crate sources.
+  # Rules in deny.toml. A PR that adds a vulnerable crate fails here.
+  deps:
+    name: deps (cargo-deny ${{ matrix.crate }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false              # report both crates, even if one fails
+      matrix:
+        crate: [app, mock-acquirer]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          # cargo-deny reads ./deny.toml from the repo root (the working directory).
+          manifest-path: ${{ matrix.crate }}/Cargo.toml
+          command: check
