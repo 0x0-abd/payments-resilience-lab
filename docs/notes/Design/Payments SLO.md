@@ -63,7 +63,7 @@ In PromQL (what Sloth generates):
 
 ```
 bad   = sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[window])) or vector(0)
-valid = sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[window]))
+valid = sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[window])) > 0
 error ratio = bad / valid          SLI = 1 − error ratio
 ```
 
@@ -84,9 +84,9 @@ Be ready to state these. An SLO is only as honest as its known gaps.
 1. **Measured at the API, not at the edge.** Requests that never reach a pod aren't counted. Example: both API pods are unready because the database is down, so Traefik answers `503` itself. During a **total outage the SLI shows "no data", not 0 %.** That outage is caught instead by Kubernetes alerts from kube-prometheus-stack (`KubePodNotReady`, `KubeDeploymentReplicasMismatch`, both after 15 min). The fix is to also measure at Traefik (its own metrics): Backlog.
 2. **Requests, not payments.** A client that retries a pending payment 5 times counts 5 bad requests. The SLI says how often clients *got* an answer, not how many payments ended pending. That's on the *Payments by outcome* panel (`payments_total`).
 3. **Latency isn't part of the SLI.** A `201` after 6 s (acquirer retries) counts as good. The latency panel shows p50/p95/p99. A latency SLO ("99 % under 2 s") is a possible second SLO: Backlog.
-4. **The 30-day numbers cover at most 3 days here.** Prometheus keeps 3 days (laptop disk), so `slo:sli_error:ratio_rate30d`, *SLI 30 d* and *Budget remaining* really mean "since the data starts, up to 3 days". The burn-rate **alerts** use windows of 3 days or less, so they work fully. In production, long-term storage (Thanos, Mimir or managed Prometheus) keeps the full window.
+4. **The 30-day numbers cover at most 3 days here.** Prometheus keeps 3 days (laptop disk), so `slo:sli_error:ratio_rate30d`, *SLI 30 d* and *Budget remaining* really mean "since the data starts, up to 3 days". The burn-rate **alerts** use windows of 3 days or less, so they work fully. In production, long-term storage (Thanos, Mimir or managed Prometheus) keeps the full window. Right after a Prometheus reset, "30 days" means minutes: during the first k6 run after the NaN cleanup, a 2-minute fault on 10 minutes of history showed *Budget remaining* −270 %. That's mathematically right for that history and meaningless for a month, which is why the dashboard also shows *Budget used in last 24 h (30-day scale)*.
 5. **The 30-day ratio is a time average, not a request average.** Sloth computes it as the mean of the 5-minute ratios (`sum_over_time / count_over_time`). A bad 5 minutes at 3 a.m. with 10 requests weighs as much as a good 5 minutes at noon with 10,000. This is standard Sloth behaviour, and fine for a lab. For exact request-weighted numbers you'd sum `increase()` over 30 d instead.
-6. **No traffic means no data.** With zero requests the ratio is empty, and the panels show "No data" rather than 100 %. That's deliberate: without requests there's nothing to measure.
+6. **No traffic means no data.** With zero requests the ratio is empty, and the panels show "No data" rather than 100 %. That's deliberate: without requests there's nothing to measure. The `> 0` on the valid query makes sure an idle window produces *no sample*, not `0 ÷ 0 = NaN`. One NaN sample in the history makes the 30-day average (`sum_over_time`) NaN for the whole window, so *SLI 30 d* and *Budget remaining* break for days. (Bug found and fixed 2026-12-07, a few hours after limitation 7's fix introduced it; the poisoned history had to be deleted, see Operating it.)
 7. **Counters only exist after their first increment.** Before the first `202` or `5xx` there is no "bad" series at all. `sum()` of nothing is *empty*, not 0, and every SLO number was empty on a healthy day. That's why the bad query ends in `or vector(0)` (bug found and fixed 2026-12-07).
 8. **Pod restarts reset counters.** `rate()` handles resets, but a request counted just before a pod dies can be lost. That's negligible at this scale.
 9. **Rolling window, not calendar month.** "Last 30 days" moves continuously. Budget spent 31 days ago comes back.
@@ -178,8 +178,9 @@ Grafana → **Dashboards → Payments SLO**. Hover the ⓘ on each panel for its
 
 | Row | Panel | Read it as |
 |---|---|---|
-| 1 | **SLI: final answers (30 d window)** | Red below 99.5 %. Covers ≤ 3 days here (limitation 4). |
-| 1 | **Error budget remaining (30 d)** | 100 % = untouched; orange at 0–25 %; red when used up (negative). |
+| 1 | **SLI (30 d window, data so far)** | Red below 99.5 %. Covers only the history Prometheus holds (≤ 3 days; minutes after a reset), limitation 4. |
+| 1 | **Budget remaining (data so far)** | 100 % = untouched; orange at 0–25 %; red when used up (negative). On a short history one outage sends it far below zero, e.g. −270 % with 10 minutes of data. |
+| 1 | **Budget used in last 24 h (30-day scale)** | The honest size of an incident: the share of a *full 30-day* budget the last 24 h used, assuming the rest of the month is perfect. A 20-minute outage at 34 % bad ≈ 3 %. Orange from 2 % (page level), red from 10 %. |
 | 1 | **Burn rate now (5 m)** | Green < 1, orange ≥ 1 (spending faster than sustainable), red ≥ 14.4 (page-level). |
 | 1 | **SLO alerts firing** | Count of firing `PaymentsSLOBudgetBurn` alerts. |
 | 2 | **Bad-request ratio vs page threshold** | 5 m and 1 h error ratios with the 7.2 % line dashed. The page alert needs both lines above it. |
@@ -210,6 +211,8 @@ Grafana → **Dashboards → Payments SLO**. Hover the ⓘ on each panel for its
 - **Status → Rule health:** three groups `sloth-slo-sli-recordings-…`, `…-meta-recordings-…`, `…-alerts-…`, all OK.
 - **Alerts:** `PaymentsSLOBudgetBurn` (2 rules), normally Inactive.
 - **A query to try:** `slo:current_burn_rate:ratio`.
+
+**If *SLI 30 d* / *Budget remaining* show NaN:** a NaN sample got into the 5 m history (see limitation 6). Recording rules can't rewrite the past, so the history must go: delete Prometheus's data volume (all lab metrics start fresh), or enable the admin API and `delete_series` for `slo:sli_error:ratio_rate5m`. Check with `count_over_time((slo:sli_error:ratio_rate5m != slo:sli_error:ratio_rate5m)[3d:30s])` (NaN is the only value not equal to itself).
 
 **Invalid rules are rejected at apply time:** the Prometheus Operator's admission webhook checks the PromQL (`kubectl apply --dry-run=server -f …` to test).
 

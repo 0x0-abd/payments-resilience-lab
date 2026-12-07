@@ -27,7 +27,7 @@ TF        := terraform -chdir=platform/local/terraform
 
 .PHONY: help test build run cluster stop start destroy platform platform-plan platform-test \
         import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward \
-        test-db test-db-stop db-delete grafana prometheus slo slo-check
+        test-db test-db-stop db-delete grafana prometheus slo slo-check load-slo
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -125,6 +125,11 @@ slo: ## Regenerate the SLO rules from the Sloth spec
 slo-check: ## Fail if the committed SLO rules don't match the spec (for CI)
 	docker run --rm -v $(CURDIR)/$(dir $(SLO_SPEC)):/slo:ro $(SLOTH_IMAGE) \
 	  generate -i /slo/$(notdir $(SLO_SPEC)) | diff -u $(SLO_RULES) - && echo "SLO rules up to date"
+
+# Needs `make acquirer-forward` in another terminal (the test switches the
+# acquirer's faults on and off). Durations: BASELINE=2m FAULT=15m RECOVERY=5m make load-slo
+load-slo: ## k6: healthy → acquirer outage → recovery; checks the SLO moves (~35 min)
+	k6 run load/slo-burn.js
 
 grafana: ## Open Grafana on http://localhost:3000 (prints the admin password)
 	@printf 'user: admin\npassword: '; kubectl -n observability get secret kube-prometheus-stack-grafana \

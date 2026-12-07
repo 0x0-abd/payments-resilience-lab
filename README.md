@@ -13,6 +13,7 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 | `app/` | Rust (`axum`) payments API and its Dockerfile. One image, used everywhere |
 | `mock-acquirer/` | Simulated card acquirer (third party) with switchable faults, for outage and reconciliation tests |
 | `platform/local/` | Local platform on k3d: cluster config, manifests, then Terraform + Helm |
+| `load/` | k6 test that checks the SLO reacts to an acquirer outage and recovers |
 | `infra/aws/` | AWS production design in Terraform, validated without an AWS account |
 | `.github/workflows/` | CI: tests, image scanning, signing, Terraform checks |
 | `compliance/` | Control matrix, DR drill report, postmortems, runbooks |
@@ -20,7 +21,7 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 
 ## Run it locally
 
-Requirements: Docker, k3d, kubectl, Terraform, Rust. Development happens on Linux (WSL 2 Ubuntu, see [`docs/notes/Learning/WSL dev setup.md`](docs/notes/Learning/WSL%20dev%20setup.md)).
+Requirements: Docker, k3d, kubectl, Terraform, Rust, k6. Development happens on Linux (WSL 2 Ubuntu, see [`docs/notes/Learning/WSL dev setup.md`](docs/notes/Learning/WSL%20dev%20setup.md)).
 
 ### On a local Kubernetes cluster
 
@@ -37,6 +38,9 @@ curl -k -X POST https://payments.localhost/v1/payments \
   -d '{"amount_minor": 1999, "currency": "EUR", "card_number": "4111111111111111"}'
 
 make grafana     # dashboards ("Payments SLO") and logs on http://localhost:3000 (prints the password)
+
+make acquirer-forward  # in another terminal: the load test switches acquirer faults
+make load-slo    # k6, ~35 min: healthy → acquirer outage → recovery; checks the SLO moves
 
 make destroy     # delete the cluster
 ```

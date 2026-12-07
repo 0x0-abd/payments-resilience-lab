@@ -18,7 +18,7 @@ spec:
     - expr: |
         ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[5m])) or vector(0)))
         /
-        (sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[5m])))
+        ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[5m])) > 0))
       labels:
         owner: payments
         sloth_id: payments-api-payment-final-answer
@@ -29,7 +29,7 @@ spec:
     - expr: |
         ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[30m])) or vector(0)))
         /
-        (sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[30m])))
+        ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[30m])) > 0))
       labels:
         owner: payments
         sloth_id: payments-api-payment-final-answer
@@ -40,7 +40,7 @@ spec:
     - expr: |
         ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[1h])) or vector(0)))
         /
-        (sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[1h])))
+        ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[1h])) > 0))
       labels:
         owner: payments
         sloth_id: payments-api-payment-final-answer
@@ -51,7 +51,7 @@ spec:
     - expr: |
         ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[2h])) or vector(0)))
         /
-        (sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[2h])))
+        ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[2h])) > 0))
       labels:
         owner: payments
         sloth_id: payments-api-payment-final-answer
@@ -62,7 +62,7 @@ spec:
     - expr: |
         ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[6h])) or vector(0)))
         /
-        (sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[6h])))
+        ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[6h])) > 0))
       labels:
         owner: payments
         sloth_id: payments-api-payment-final-answer
@@ -73,7 +73,7 @@ spec:
     - expr: |
         ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[1d])) or vector(0)))
         /
-        (sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[1d])))
+        ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[1d])) > 0))
       labels:
         owner: payments
         sloth_id: payments-api-payment-final-answer
@@ -84,7 +84,7 @@ spec:
     - expr: |
         ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[3d])) or vector(0)))
         /
-        (sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[3d])))
+        ((sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[3d])) > 0))
       labels:
         owner: payments
         sloth_id: payments-api-payment-final-answer

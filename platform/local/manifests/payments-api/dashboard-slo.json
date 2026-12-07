@@ -7,7 +7,7 @@
   ],
   "timezone": "browser",
   "schemaVersion": 41,
-  "version": 1,
+  "version": 2,
   "editable": false,
   "refresh": "10s",
   "time": {
@@ -18,8 +18,8 @@
     {
       "id": 1,
       "type": "stat",
-      "title": "SLI: final answers (30 d window)",
-      "description": "Share of POST /v1/payments that got a final answer (201) out of all non-4xx requests. Objective: 99.5%. Prometheus keeps 3 days here, so this covers at most the last 3 days.",
+      "title": "SLI (30 d window, data so far)",
+      "description": "Share of POST /v1/payments that got a final answer (201) out of all non-4xx requests, averaged over the 30-day window. Objective 99.5 %. The window only holds the data Prometheus has (max 3 days here; less after a reset), so a short outage on a short history looks far worse than it would over 30 days.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -27,7 +27,7 @@
       "gridPos": {
         "x": 0,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 5
       },
       "targets": [
@@ -80,16 +80,16 @@
     {
       "id": 2,
       "type": "stat",
-      "title": "Error budget remaining (30 d)",
-      "description": "1 = untouched, 0 = used up, negative = SLO missed for the period.",
+      "title": "Budget remaining (data so far)",
+      "description": "1 = untouched, 0 = used up, negative = SLO missed. Computed over the data Prometheus has (see the SLI panel): on a history of minutes, one outage can push this far below zero. For the real-world cost of an incident, see 'Budget used, 30-day scale'.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 6,
+        "x": 5,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 5
       },
       "targets": [
@@ -144,6 +144,72 @@
       }
     },
     {
+      "id": 12,
+      "type": "stat",
+      "title": "Budget used in last 24 h (30-day scale)",
+      "description": "How much of a full 30-day error budget the last 24 hours used, assuming the rest of the month is perfect. This is the honest size of an incident: a 20-minute outage at 34 % bad is about 3 %. Sum of the 5-minute error ratios (one sample every 30 s) ÷ the 86,400 samples in 30 days ÷ the 0.5 % budget.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "instant": true,
+          "expr": "(sum(sum_over_time(slo:sli_error:ratio_rate5m{sloth_service=\"payments-api\", sloth_slo=\"payment-final-answer\"}[24h])) or vector(0)) / 86400 / 0.005"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              },
+              {
+                "color": "orange",
+                "value": 0.02
+              },
+              {
+                "color": "red",
+                "value": 0.1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "none",
+        "textMode": "value"
+      },
+      "gridPos": {
+        "x": 10,
+        "y": 0,
+        "w": 5,
+        "h": 5
+      }
+    },
+    {
       "id": 3,
       "type": "stat",
       "title": "Burn rate now (5 m)",
@@ -153,9 +219,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 12,
+        "x": 15,
         "y": 0,
-        "w": 6,
+        "w": 5,
         "h": 5
       },
       "targets": [
@@ -219,9 +285,9 @@
         "uid": "prometheus"
       },
       "gridPos": {
-        "x": 18,
+        "x": 20,
         "y": 0,
-        "w": 6,
+        "w": 4,
         "h": 5
       },
       "targets": [

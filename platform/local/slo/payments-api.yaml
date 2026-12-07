@@ -35,7 +35,11 @@ spec:
           # Until the first 202 or 5xx there is no "bad" series at all, sum()
           # of nothing is empty (not 0), and every SLO number would be empty.
           errorQuery: (sum(rate(http_requests_total{route="/v1/payments", method="POST", status=~"202|5.."}[{{.window}}])) or vector(0))
-          totalQuery: sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[{{.window}}]))
+          # `> 0`: with no traffic in the window, total is 0 and 0/0 = NaN. A
+          # single NaN sample poisons the 30-day average (sum_over_time of
+          # anything with NaN is NaN) for the whole window. `> 0` drops the
+          # sample instead, so idle periods simply don't count.
+          totalQuery: (sum(rate(http_requests_total{route="/v1/payments", method="POST", status!~"4.."}[{{.window}}])) > 0)
       alerting:
         name: PaymentsSLOBudgetBurn
         labels:
