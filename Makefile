@@ -27,7 +27,8 @@ TF        := terraform -chdir=platform/local/terraform
 
 .PHONY: help test build run cluster stop start destroy platform platform-plan platform-test \
         import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward \
-        test-db test-db-stop db-delete grafana prometheus slo slo-check load-slo deny
+        test-db test-db-stop db-delete grafana prometheus slo slo-check load-slo deny \
+        apply acquirer-apply e2e
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -102,9 +103,12 @@ platform-test: ## Run the Terraform tests (mocked provider, no cluster needed)
 import: build ## Build the API image and copy it into the cluster's nodes
 	k3d image import $(IMAGE):$(TAG) --cluster $(CLUSTER)
 
+deploy: import apply ## Build, import and deploy the database and the API (run `make platform` first)
+
 # The database comes first: the API runs its migrations at startup and exits
 # if Postgres isn't there. `wait` blocks until the operator reports it Ready.
-deploy: import ## Deploy the database and the API (run `make platform` first)
+# `apply` alone uses an image already in the cluster (CI imports the scanned one).
+apply: ## Apply the database and API manifests for payments-api:$(TAG), no build
 	kubectl apply -f $(MANIFESTS)/payments-db/cluster.yaml -f $(MANIFESTS)/payments-db/podmonitor.yaml
 	kubectl -n payments wait cluster/payments-db --for=condition=Ready --timeout=300s
 	sed 's|__TAG__|$(TAG)|' $(MANIFESTS)/payments-api/deployment.yaml | kubectl apply -f -
@@ -134,6 +138,9 @@ slo-check: ## Fail if the committed SLO rules don't match the spec (for CI)
 
 # Needs `make acquirer-forward` in another terminal (the test switches the
 # acquirer's faults on and off). Durations: BASELINE=2m FAULT=15m RECOVERY=5m make load-slo
+e2e: ## Smoke-test the running cluster through the ingress (payments, logs, monitoring)
+	./scripts/e2e.sh
+
 load-slo: ## k6: healthy → acquirer outage → recovery; checks the SLO moves (~35 min)
 	k6 run load/slo-burn.js
 
@@ -157,6 +164,9 @@ acquirer-build: ## Build the mock acquirer image
 
 acquirer-deploy: acquirer-build ## Build, import and deploy the mock acquirer
 	k3d image import $(ACQ_IMAGE):$(ACQ_TAG) --cluster $(CLUSTER)
+	$(MAKE) acquirer-apply
+
+acquirer-apply: ## Apply the mock acquirer's manifests for mock-acquirer:$(ACQ_TAG), no build
 	sed 's|__TAG__|$(ACQ_TAG)|' $(MANIFESTS)/mock-acquirer/deployment.yaml | kubectl apply -f -
 	kubectl apply -f $(MANIFESTS)/mock-acquirer/service.yaml -f $(MANIFESTS)/mock-acquirer/servicemonitor.yaml
 	kubectl -n acquirer rollout status deployment/mock-acquirer --timeout=120s
