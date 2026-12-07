@@ -42,6 +42,10 @@ FROM gcr.io/distroless/cc-debian13:nonroot
 
 COPY --from=build /src/target/release/payments-api /payments-api
 
+# Explicit, though the :nonroot base already runs as 65532: if the base image
+# ever changed to one that defaults to root, this still holds. (Trivy DS-0002.)
+USER 65532:65532
+
 EXPOSE 8080
 
 # Exec form, so the binary is PID 1 and receives SIGTERM directly.

@@ -94,6 +94,51 @@ jobs:
           manifest-path: ${{ matrix.crate }}/Cargo.toml
           command: check
 
+  # Everything that isn't Rust: Terraform, misconfiguration scan, generated
+  # SLO rules, and the workflows themselves.
+  infra:
+    name: infra (terraform, config scan, SLO rules, workflows)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+      TFLINT: ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274c4989492c1d79998c2801664bf8a55fddb4bd3a9e6d73a006ddc
+      ACTIONLINT: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.3     # same as local; versions.tf requires >= 1.17
+          terraform_wrapper: false
+
+      # init, fmt -check, validate, and `terraform test` (mocked providers:
+      # no cluster needed). Same command as locally.
+      - name: Terraform
+        run: make platform-test
+
+      # TFLint: unused declarations, missing pins, naming (config: .tflint.hcl).
+      - name: TFLint
+        run: docker run --rm -v "$PWD/platform/local/terraform:/data:ro" -w /data "$TFLINT" --format compact
+
+      # Misconfigurations in Terraform, Kubernetes YAML and Dockerfiles
+      # (e.g. privileged containers, missing USER, public buckets later).
+      - name: Config scan (Trivy)
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" "$TRIVY" config \
+            --severity HIGH,CRITICAL --exit-code 1 \
+            --skip-dirs /repo/platform/local/terraform/.terraform /repo
+
+      # The committed PrometheusRule must equal what Sloth generates from the
+      # SLO spec: nobody can hand-edit the rules or forget to regenerate them.
+      - name: SLO rules up to date
+        run: make slo-check
+
+      - name: Lint workflows (actionlint)
+        run: docker run --rm -v "$PWD:/repo:ro" -w /repo "$ACTIONLINT" -color
+
   # Build each image once, scan it, and make its SBOM. PRs stop here.
   # Image name: ghcr.io/<owner>/<image>:<full commit SHA>, never `latest`.
   images:
@@ -164,7 +209,7 @@ jobs:
   publish:
     name: publish (${{ matrix.image }})
     if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
-    needs: [rust, deps, images]
+    needs: [rust, deps, infra, images]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
