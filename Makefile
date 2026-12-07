@@ -139,7 +139,7 @@ slo-check: ## Fail if the committed SLO rules don't match the spec (for CI)
 # Needs `make acquirer-forward` in another terminal (the test switches the
 # acquirer's faults on and off). Durations: BASELINE=2m FAULT=15m RECOVERY=5m make load-slo
 e2e: ## Smoke-test the running cluster through the ingress (payments, logs, monitoring)
-	./scripts/e2e.sh
+	bash scripts/e2e.sh
 
 load-slo: ## k6: healthy → acquirer outage → recovery; checks the SLO moves (~35 min)
 	k6 run load/slo-burn.js
