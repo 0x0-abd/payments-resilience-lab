@@ -29,20 +29,26 @@ fail() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; failures=$((failures + 1)); }
 check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (expected '$3', got '$2')"; fi; }
 
 # req METHOD PATH [KEY] [BODY] → sets $code, body in $TMP/body, headers in $TMP/headers.
-# No -k: the certificate must verify against our CA, or curl fails (code 000).
+# No -k: the certificate must verify against our CA. If it doesn't (or the
+# connection fails), curl exits non-zero and prints code 000: recorded as a
+# failed check, never an abort of the whole script (set -e).
 req() {
   local args=(-s --cacert "$CA" -o "$TMP/body" -D "$TMP/headers" -w '%{http_code}' -X "$1")
   [ -n "${3:-}" ] && args+=(-H "Idempotency-Key: $3")
   [ -n "${4:-}" ] && args+=(-H 'Content-Type: application/json' -d "$4")
-  code=$(curl "${args[@]}" "$API$2")
+  code=$(curl "${args[@]}" "$API$2") || true
 }
 field() { jq -r ".$1" "$TMP/body"; }
 pay() { printf '{"amount_minor":%s,"currency":"EUR","card_number":"%s"}' "$1" "$TEST_PAN"; }
 
 echo "== API through the ingress ($API)"
 
-# The API may still be connecting, or cert-manager still issuing the ingress
-# certificate, right after a deploy: wait up to 60 s.
+# Right after a deploy, cert-manager may still be issuing the ingress
+# certificate (until then Traefik serves its own self-signed one), and
+# Traefik needs a moment to load it. Wait for the certificate, then up to
+# 60 s for a verified answer.
+kubectl -n payments wait certificate/payments-tls --for=condition=Ready --timeout=120s >/dev/null \
+  || fail "ingress certificate payments-tls not issued within 2 min"
 for _ in $(seq 30); do req GET /healthz/ready; [ "$code" = 200 ] && break; sleep 2; done
 check "ready, over HTTPS verified against our internal CA" "$code" 200
 issuer=$(openssl s_client -connect 127.0.0.1:443 -servername payments.localhost </dev/null 2>/dev/null \
