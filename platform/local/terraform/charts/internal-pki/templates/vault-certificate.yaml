@@ -1,0 +1,31 @@
+# Vault's server certificate. Names = every way clients reach Vault:
+# the Service from other namespaces, and 127.0.0.1 for the CLI inside the pod
+# and for `kubectl port-forward` (make vault-config). cert-manager renews it
+# 30 days before expiry; Vault rereads the file on SIGHUP or restart
+# (renewal handling: see the Phase 4 note).
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: vault-tls
+  namespace: vault
+spec:
+  secretName: vault-tls
+  duration: 2160h      # 90 days
+  renewBefore: 720h    # 30 days
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  dnsNames:
+    - vault
+    - vault.vault
+    - vault.vault.svc
+    - vault.vault.svc.cluster.local
+    - vault-0.vault-internal
+    - localhost
+  ipAddresses:
+    - 127.0.0.1
+  usages: [server auth, digital signature, key encipherment]
+  issuerRef:
+    name: internal-ca
+    kind: ClusterIssuer

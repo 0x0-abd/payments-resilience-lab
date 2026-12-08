@@ -1,0 +1,36 @@
+# cert-manager: issues and renews TLS certificates inside the cluster.
+# It encrypts nothing itself: Traefik and Vault use the certificates it
+# writes into Secrets. Why cert-manager (and not a service mesh):
+# docs/notes/Decisions/Security controls design.md
+
+# Install the CRDs (Certificate, Issuer, ClusterIssuer...) with the chart, so
+# one `terraform apply` is enough. Kept on uninstall: deleting a CRD deletes
+# every certificate of that type.
+crds:
+  enabled: true
+  keep: true
+
+# The chart sets no resources. Same pattern as the other platform charts:
+# requests reserve room, limits stop a runaway pod starving the node.
+resources:
+  requests: { cpu: 20m, memory: 64Mi }
+  limits: { cpu: 500m, memory: 256Mi }
+webhook:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 200m, memory: 128Mi }
+cainjector:
+  resources:
+    requests: { cpu: 10m, memory: 64Mi }
+    limits: { cpu: 200m, memory: 256Mi }
+startupapicheck:
+  resources:
+    requests: { cpu: 10m, memory: 32Mi }
+    limits: { cpu: 100m, memory: 64Mi }
+
+# Certificate expiry and renewal failures as Prometheus metrics (alerting on
+# "certificate expires in < 7 days" is a classic outage preventer).
+prometheus:
+  enabled: true
+  servicemonitor:
+    enabled: true

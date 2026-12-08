@@ -1,0 +1,3 @@
+# Namespaces that receive the CA certificate as ConfigMap `internal-ca`
+# (key ca.crt). Must also be in trust-manager's targetNamespaces.
+trustNamespaces: [payments, vault]

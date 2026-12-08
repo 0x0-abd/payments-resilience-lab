@@ -6,12 +6,19 @@ metadata:
   name: payments-api
   namespace: payments
   annotations:
-    # HTTPS only (port 443). Until cert-manager (Phase 4), Traefik serves
-    # its self-signed default certificate, so use `curl -k`.
+    # HTTPS only (port 443).
     traefik.ingress.kubernetes.io/router.entrypoints: websecure
     traefik.ingress.kubernetes.io/router.tls: "true"
+    # cert-manager sees this annotation and issues the certificate below from
+    # our internal CA (Secret payments-tls), and renews it before expiry.
+    # Clients verify it with the CA: `make ca`, then curl --cacert.
+    cert-manager.io/cluster-issuer: internal-ca
+    cert-manager.io/private-key-algorithm: ECDSA
 spec:
   ingressClassName: traefik
+  tls:
+    - hosts: [payments.localhost]
+      secretName: payments-tls
   rules:
     - host: payments.localhost
       http:

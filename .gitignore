@@ -26,3 +26,6 @@ crash.log
 Thumbs.db
 .vscode/
 .idea/
+
+# Vault unseal key and root token (make vault-init), exported CA. Never commit.
+.secrets/

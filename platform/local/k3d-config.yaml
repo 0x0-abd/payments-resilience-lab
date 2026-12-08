@@ -26,6 +26,14 @@ ports:
       - loadbalancer
 
 options:
+  k3s:
+    extraArgs:
+      # Encrypt Secrets (database password, Vault's TLS key...) at rest in
+      # k3s's datastore with AES-CBC; by default they are only base64.
+      # Check: docker exec k3d-payments-server-0 k3s secrets-encrypt status
+      # Mapped to PCI-DSS Req 3.5 / 8.3.2 (credentials unreadable at rest).
+      - arg: --secrets-encryption
+        nodeFilters: [server:*]
   k3d:
     wait: true          # return only when the nodes are up
   kubeconfig:

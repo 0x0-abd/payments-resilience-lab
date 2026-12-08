@@ -1,0 +1,21 @@
+# trust-manager copies the CA *certificate* (public, never the key) into
+# ConfigMap `internal-ca` (key ca.crt) in each trust namespace. Clients mount
+# it to verify servers signed by our CA. When the CA is renewed, the
+# ConfigMaps update by themselves.
+apiVersion: trust.cert-manager.io/v1alpha1
+kind: Bundle
+metadata:
+  name: internal-ca
+spec:
+  sources:
+    - secret:
+        name: internal-root-ca
+        key: ca.crt
+  target:
+    configMap:
+      key: ca.crt
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: {{ toJson .Values.trustNamespaces }}

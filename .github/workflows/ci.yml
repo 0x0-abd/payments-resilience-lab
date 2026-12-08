@@ -119,9 +119,14 @@ jobs:
       - name: Terraform
         run: make platform-test
 
-      # TFLint: unused declarations, missing pins, naming (config: .tflint.hcl).
+      # TFLint: unused declarations, missing pins, naming (config: .tflint.hcl
+      # in each directory). Both Terraform configurations: platform and Vault.
       - name: TFLint
-        run: docker run --rm -v "$PWD/platform/local/terraform:/data:ro" -w /data "$TFLINT" --format compact
+        run: |
+          for dir in platform/local/terraform platform/local/vault; do
+            echo "== $dir"
+            docker run --rm -v "$PWD/$dir:/data:ro" -w /data "$TFLINT" --format compact
+          done
 
       # Misconfigurations in Terraform, Kubernetes YAML and Dockerfiles
       # (e.g. privileged containers, missing USER, public buckets later).
@@ -129,7 +134,8 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/repo:ro" "$TRIVY" config \
             --severity HIGH,CRITICAL --exit-code 1 \
-            --skip-dirs /repo/platform/local/terraform/.terraform /repo
+            --skip-dirs /repo/platform/local/terraform/.terraform \
+            --skip-dirs /repo/platform/local/vault/.terraform /repo
 
       # The committed PrometheusRule must equal what Sloth generates from the
       # SLO spec: nobody can hand-edit the rules or forget to regenerate them.
@@ -245,6 +251,13 @@ jobs:
           terraform -chdir=platform/local/terraform init -input=false
           terraform -chdir=platform/local/terraform apply -input=false -auto-approve
 
+      # Vault starts sealed and empty, exactly like on the laptop. The unseal
+      # key and root token land in .secrets/ on this throwaway runner only.
+      - name: Vault (initialise, unseal, configure)
+        run: |
+          make vault-init
+          AUTO_APPROVE=1 make vault-config
+
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts     # one folder per image: artifacts/<image>/image.tar
@@ -269,6 +282,8 @@ jobs:
         if: failure()
         run: |
           kubectl get pods -A -o wide
+          kubectl get certificates,certificaterequests -A || true
+          kubectl -n vault logs vault-0 --tail=30 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -50
           kubectl -n payments logs -l app.kubernetes.io/name=payments-api --tail=50 --prefix || true
 

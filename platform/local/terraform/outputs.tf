@@ -16,3 +16,12 @@ output "observability_chart_versions" {
     alloy                 = helm_release.alloy.version
   }
 }
+
+output "security_chart_versions" {
+  description = "Installed PKI and Vault chart versions."
+  value = {
+    cert_manager  = helm_release.cert_manager.version
+    trust_manager = helm_release.trust_manager.version
+    vault         = helm_release.vault.version
+  }
+}

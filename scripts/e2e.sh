@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # End-to-end smoke test against a running cluster (local k3d or CI).
 # Goes in through the real entrance (Traefik ingress, HTTPS) and checks the
-# behaviour that matters for a payments API, then the monitoring wiring.
+# behaviour that matters for a payments API, then the security and
+# monitoring wiring.
 #
-#   make e2e        (after `make platform deploy acquirer-deploy`)
+#   make e2e        (after `make platform vault-init vault-config deploy acquirer-deploy`)
 #
 # Only test card numbers. Creates a few test payments; nothing else changes.
 set -euo pipefail
@@ -12,8 +13,13 @@ API=${API_URL:-https://payments.localhost}
 TEST_PAN=4111111111111111
 RUN=e2e-$(date +%s)-$RANDOM            # unique idempotency keys per run
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-# Prometheus through the Kubernetes API server's service proxy: no port-forward.
+# Prometheus and Vault through the Kubernetes API server's service proxy: no
+# port-forward. (`https:` = the service speaks TLS.)
 PROM=/api/v1/namespaces/observability/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1
+VAULT=/api/v1/namespaces/vault/services/https:vault:8200/proxy/v1
+# Our internal CA (public certificate), to verify the ingress certificate.
+CA=$TMP/ca.crt
+kubectl -n payments get configmap internal-ca -o jsonpath='{.data.ca\.crt}' > "$CA"
 
 failures=0
 pass() { printf '  \033[32mPASS\033[0m %s\n' "$1"; }
@@ -21,9 +27,9 @@ fail() { printf '  \033[31mFAIL\033[0m %s\n' "$1"; failures=$((failures + 1)); }
 check() { if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (expected '$3', got '$2')"; fi; }
 
 # req METHOD PATH [KEY] [BODY] → sets $code, body in $TMP/body, headers in $TMP/headers.
-# -k: Traefik's default certificate is self-signed until cert-manager (Phase 4).
+# No -k: the certificate must verify against our CA, or curl fails (code 000).
 req() {
-  local args=(-sk -o "$TMP/body" -D "$TMP/headers" -w '%{http_code}' -X "$1")
+  local args=(-s --cacert "$CA" -o "$TMP/body" -D "$TMP/headers" -w '%{http_code}' -X "$1")
   [ -n "${3:-}" ] && args+=(-H "Idempotency-Key: $3")
   [ -n "${4:-}" ] && args+=(-H 'Content-Type: application/json' -d "$4")
   code=$(curl "${args[@]}" "$API$2")
@@ -33,9 +39,13 @@ pay() { printf '{"amount_minor":%s,"currency":"EUR","card_number":"%s"}' "$1" "$
 
 echo "== API through the ingress ($API)"
 
-# The API may still be connecting right after a rollout: wait up to 60 s.
+# The API may still be connecting, or cert-manager still issuing the ingress
+# certificate, right after a deploy: wait up to 60 s.
 for _ in $(seq 30); do req GET /healthz/ready; [ "$code" = 200 ] && break; sleep 2; done
-check "ready" "$code" 200
+check "ready, over HTTPS verified against our internal CA" "$code" 200
+issuer=$(openssl s_client -connect 127.0.0.1:443 -servername payments.localhost </dev/null 2>/dev/null \
+  | openssl x509 -noout -issuer 2>/dev/null || true)
+case "$issuer" in *"payments-lab internal root CA"*) pass "  certificate issued by our internal CA" ;; *) fail "  certificate issuer: '$issuer'" ;; esac
 
 req POST /v1/payments "$RUN-1" "$(pay 1999)"
 check "payment approved: 201" "$code" 201
@@ -76,8 +86,17 @@ for ns in payments acquirer; do
 done
 # Guard against a false pass on empty or wrong logs: this run's payment must be
 # there, with the card masked.
-if grep "$id" "$TMP/logs-payments" | grep -q '\*\*\*\*1111'; then pass "this run's payment is logged, card masked as ****1111"
+grep "$id" "$TMP/logs-payments" > "$TMP/this-payment" || true
+if grep -q '\*\*\*\*1111' "$TMP/this-payment"; then pass "this run's payment is logged, card masked as ****1111"
 else fail "this run's payment not found in the API logs (masked card)"; fi
+
+echo "== Security platform"
+health=$(kubectl get --raw "$VAULT/sys/health" 2>/dev/null || true)
+check "Vault initialised and unsealed" "$(jq -r '"\(.initialized) \(.sealed)"' <<<"$health" 2>/dev/null)" "true false"
+# Only on k3d (the server node is a container): k3s's own status command.
+if enc=$(docker exec k3d-payments-server-0 k3s secrets-encrypt status 2>/dev/null); then
+  check "Kubernetes Secrets encrypted at rest" "$(grep -m1 '^Encryption Status:' <<<"$enc" | sed 's/.*: *//')" Enabled
+fi
 
 echo "== Monitoring"
 # promq QUERY → the first result's value, or empty. URL-encoded by jq.

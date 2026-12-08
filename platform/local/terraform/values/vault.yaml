@@ -1,0 +1,113 @@
+# HashiCorp Vault Community Edition: encrypts card numbers (transit engine).
+# Decision: docs/notes/Decisions/OpenBao vs Vault.md
+# One server, Raft storage on a PVC, TLS with a cert-manager certificate.
+# Vault starts SEALED: `make vault-init` initialises (once) and unseals it.
+
+global:
+  # TLS on: card numbers travel API → Vault (Security controls design, #4).
+  tlsDisable: false
+
+# Only the server. The Agent Injector (sidecar) and CSI provider aren't used:
+# the API logs in to Vault itself (Security controls design, #3).
+injector:
+  enabled: false
+csi:
+  enabled: false
+
+server:
+  # Vault 2.2.2 (chart 0.35.0 default, written out so upgrades are deliberate).
+  image:
+    repository: hashicorp/vault
+    tag: "2.2.2"
+
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
+
+  # Ready = initialised and unsealed. `sealedcode`/`uninitcode` 503 keep a
+  # sealed Vault out of the Service, so nothing talks to it before it can
+  # answer. (The chart's default exec probe needs the CLI's own TLS settings.)
+  readinessProbe:
+    enabled: true
+    path: "/v1/sys/health?standbyok=true&sealedcode=503&uninitcode=503"
+
+  # The certificate cert-manager issued (Certificate `vault-tls`, see
+  # charts/internal-pki), mounted at /vault/userconfig/vault-tls/.
+  # The root filesystem is read-only; the chart's start command writes the
+  # final config to /tmp, so /tmp is a small writable in-memory volume.
+  volumes:
+    - name: vault-tls
+      secret:
+        secretName: vault-tls
+        defaultMode: 0440
+    - name: tmp
+      emptyDir: { medium: Memory, sizeLimit: 16Mi }
+  volumeMounts:
+    - name: vault-tls
+      mountPath: /vault/userconfig/vault-tls
+      readOnly: true
+    - name: tmp
+      mountPath: /tmp
+
+  # The CLI inside the pod (used by `make vault-init`) talks HTTPS to itself.
+  extraEnvironmentVars:
+    VAULT_CACERT: /vault/userconfig/vault-tls/ca.crt
+    VAULT_ADDR: https://127.0.0.1:8200
+
+  dataStorage:
+    enabled: true
+    size: 1Gi
+
+  # The audit log (who asked for what) goes to stdout, so Alloy ships it to
+  # Loki with every other log (platform/local/vault/). No separate volume.
+  auditStorage:
+    enabled: false
+
+  standalone:
+    enabled: true
+    config: |
+      ui = false
+
+      listener "tcp" {
+        address         = "[::]:8200"
+        cluster_address = "[::]:8201"
+        tls_cert_file   = "/vault/userconfig/vault-tls/tls.crt"
+        tls_key_file    = "/vault/userconfig/vault-tls/tls.key"
+        tls_min_version = "tls12"
+      }
+
+      # Integrated storage (Raft): Vault's own replicated store. One node here;
+      # production runs 3 or 5 across zones.
+      storage "raft" {
+        path    = "/vault/data"
+        node_id = "vault-0"
+      }
+
+      api_addr     = "https://vault.vault.svc:8200"
+      cluster_addr = "https://vault-0.vault-internal:8201"
+
+      # mlock keeps memory from being swapped to disk. Not available without
+      # the IPC_LOCK capability, which Pod Security "restricted" forbids;
+      # Vault's docs recommend disabling it with Raft. Nodes have no swap.
+      disable_mlock = true
+
+  # Allows Vault to check the API's Kubernetes service-account tokens
+  # (TokenReview): needed by the Kubernetes auth method.
+  authDelegator:
+    enabled: true
+
+  statefulSet:
+    securityContext:
+      pod:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      container:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: [ALL] }
+
+ui:
+  enabled: false
