@@ -1,0 +1,95 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Dependency updates as pull requests; each one goes through the full CI and the develop ruleset like any other change. See docs/notes/Decisions/CI-CD toolchain.md.",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "baseBranchPatterns": ["develop"],
+  "timezone": "Europe/Berlin",
+  "schedule": ["* 0-5 * * 1"],
+  "prConcurrentLimit": 5,
+  "labels": ["dependencies"],
+  "minimumReleaseAge": "3 days",
+  "osvVulnerabilityAlerts": true,
+  "vulnerabilityAlerts": {
+    "labels": ["dependencies", "security"],
+    "schedule": ["at any time"]
+  },
+  "major": {
+    "dependencyDashboardApproval": true
+  },
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["* 0-5 * * 1"]
+  },
+  "packageRules": [
+    {
+      "description": "Rust crates, minor and patch: one PR for both crates.",
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "groupName": "Rust crates (non-major)"
+    },
+    {
+      "description": "The Rust toolchain moves together: rust-toolchain.toml and the build image in both Dockerfiles.",
+      "matchDepNames": ["rust"],
+      "groupName": "Rust toolchain"
+    },
+    {
+      "description": "GitHub Actions and the CI tool images (Trivy, Syft, TFLint, actionlint).",
+      "matchFileNames": [".github/workflows/**"],
+      "groupName": "CI tooling"
+    },
+    {
+      "description": "PostgreSQL stays on the same version in the cluster, CI and the local test database. Majors need a data migration: never automatic (dashboard approval, above).",
+      "matchDepNames": ["postgres", "ghcr.io/cloudnative-pg/postgresql"],
+      "groupName": "PostgreSQL"
+    },
+    {
+      "description": "k3s: patch releases only. A minor release changes the Kubernetes version, which must move together with kubectl (pinned with a checksum in ci.yml): done by hand.",
+      "matchDepNames": ["rancher/k3s"],
+      "matchUpdateTypes": ["major", "minor"],
+      "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Tool images run with `docker run` in CI, pinned by tag and digest in env vars, e.g. TRIVY: aquasec/trivy:0.77.0@sha256:...",
+      "managerFilePatterns": ["/^\\.github/workflows/[^/]+\\.ya?ml$/"],
+      "matchStrings": [
+        "[A-Z_]+: (?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Images in Makefile variables: SLOTH_IMAGE, TEST_DB_IMAGE.",
+      "managerFilePatterns": ["/^Makefile$/"],
+      "matchStrings": [
+        "[A-Z_]+_IMAGE\\s*:=\\s*(?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[^@\\s]+)(@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "The k3s node image in the k3d config.",
+      "managerFilePatterns": ["/^platform/local/k3d-config\\.yaml$/"],
+      "matchStrings": [
+        "image: (?<depName>rancher/k3s):(?<currentValue>[^@\\s]+)(@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ],
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "regex:^v(?<major>\\d+)\\.(?<minor>\\d+)\\.(?<patch>\\d+)-k3s(?<build>\\d+)$"
+    },
+    {
+      "customType": "regex",
+      "description": "The PostgreSQL image of the CloudNativePG Cluster (field imageName, which the kubernetes manager doesn't read).",
+      "managerFilePatterns": ["/^platform/local/manifests/.+\\.yaml$/"],
+      "matchStrings": [
+        "imageName: (?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[^@\\s]+)(@(?<currentDigest>sha256:[a-f0-9]{64}))?"
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}
