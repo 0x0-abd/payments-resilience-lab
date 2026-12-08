@@ -46,6 +46,12 @@ impl CardNumber {
     pub fn last4(&self) -> &str {
         &self.0[self.0.len() - 4..]
     }
+
+    /// The full number. Crate-private, and used in one place only: sending it
+    /// to Vault for encryption (`vault::VaultClient::protect`).
+    pub(crate) fn digits(&self) -> &str {
+        &self.0
+    }
 }
 
 impl fmt::Debug for CardNumber {

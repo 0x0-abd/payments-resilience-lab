@@ -12,8 +12,10 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions, PgSslMode};
 use uuid::Uuid;
 
 use crate::domain::{Currency, PaymentStatus};
+use crate::vault::EncryptedCard;
 
-/// What we store and return. No full card number: only the last four digits.
+/// What we return. No card number: only the last four digits. The encrypted
+/// card (`EncryptedCard`) is written once, at insert, and never read back.
 #[derive(Clone, Debug, Serialize)]
 pub struct Payment {
     pub id: Uuid,
@@ -76,17 +78,19 @@ impl PgRepo {
             .map(|_| ())
     }
 
-    /// Inserts the payment unless `key` was used before; then returns the stored
-    /// one. The UNIQUE constraint decides, so this is safe under concurrency:
+    /// Inserts the payment with its encrypted card unless `key` was used
+    /// before; then returns the stored one. The UNIQUE constraint decides, so this is safe under concurrency:
     /// of two simultaneous inserts with the same key, exactly one wins.
     pub async fn insert_or_get(
         &self,
         key: &str,
         payment: Payment,
+        card: &EncryptedCard,
     ) -> Result<Inserted, sqlx::Error> {
         let inserted: Option<PaymentRow> = sqlx::query_as(concat!(
-            "INSERT INTO payments (id, idempotency_key, amount_minor, currency, card_last4, status, acquirer_ref) ",
-            "VALUES ($1, $2, $3, $4, $5, $6, $7) ",
+            "INSERT INTO payments (id, idempotency_key, amount_minor, currency, card_last4, status, acquirer_ref, ",
+            "card_ciphertext, card_hmac) ",
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ",
             "ON CONFLICT (idempotency_key) DO NOTHING ",
             "RETURNING ",
             columns!()
@@ -98,6 +102,8 @@ impl PgRepo {
         .bind(&payment.card_last4)
         .bind(payment.status.as_str())
         .bind(&payment.acquirer_ref)
+        .bind(&card.ciphertext)
+        .bind(&card.hmac)
         .fetch_optional(&self.pool)
         .await?;
 

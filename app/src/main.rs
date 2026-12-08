@@ -2,7 +2,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use payments_api::{AppState, acquirer::AcquirerClient, config::Config, repo::PgRepo, telemetry};
+use payments_api::{
+    AppState, acquirer::AcquirerClient, config::Config, repo::PgRepo, telemetry, vault::VaultClient,
+};
 use tokio::net::TcpListener;
 
 #[tokio::main]
@@ -37,6 +39,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .into());
     }
 
+    // Card numbers only ever travel to Vault encrypted (TLS, verified against
+    // our CA). No login yet: if Vault is sealed, the API still starts and
+    // serves reads; new payments get 503 until it's unsealed.
+    if !config.vault_addr.starts_with("https://") {
+        return Err(format!("VAULT_ADDR must be https://, got {}", config.vault_addr).into());
+    }
+    let vault_ca = std::fs::read(&config.vault_ca_file)
+        .map_err(|e| format!("reading {}: {e}", config.vault_ca_file.display()))?;
+    let vault = VaultClient::new(
+        &config.vault_addr,
+        &config.vault_role,
+        config.vault_jwt_file.clone(),
+        Some(&vault_ca),
+    )?;
+
     // The URL contains the password: read from the mounted file, never logged.
     let database_url = std::fs::read_to_string(&config.database_url_file)
         .map_err(|e| format!("reading {}: {e}", config.database_url_file.display()))?;
@@ -56,13 +73,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = AppState {
         repo,
         acquirer,
-        metrics,
+        vault,
+        metrics: metrics.clone(),
         shutting_down: Arc::new(AtomicBool::new(false)),
     };
     let app = payments_api::router(state.clone(), config.request_timeout);
 
     let listener = TcpListener::bind(config.listen_addr).await?;
     tracing::info!(addr = %config.listen_addr, "listening");
+
+    // /metrics on its own port. No graceful shutdown needed: an interrupted
+    // scrape is simply retried by Prometheus.
+    let metrics_listener = TcpListener::bind(config.metrics_addr).await?;
+    tracing::info!(addr = %config.metrics_addr, "metrics listening");
+    let metrics_app = payments_api::metrics_router(metrics);
+    tokio::spawn(async move { axum::serve(metrics_listener, metrics_app).await });
 
     // When `shutdown_signal` returns, axum stops accepting connections and
     // waits for in-flight requests to finish (bounded by the request timeout).

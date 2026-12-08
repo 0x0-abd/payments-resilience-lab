@@ -1,0 +1,25 @@
+# Alert when card encryption fails: Vault sealed, down, or refusing our login.
+# Every new payment then gets 503, so this is customer-facing straight away.
+# Counted by the API itself (vault_requests_total), so it measures what the
+# API experiences, whatever the cause.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: payments-api-dependencies
+  namespace: payments
+  labels:
+    app.kubernetes.io/name: payments-api
+spec:
+  groups:
+    - name: payments-api-dependencies
+      rules:
+        - alert: CardEncryptionFailing
+          expr: sum(rate(vault_requests_total{outcome!="ok"}[5m])) > 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Card encryption with Vault is failing: new payments get 503"
+            description: >-
+              The API can't encrypt card numbers. Check `kubectl -n vault get pod vault-0`:
+              after a restart Vault is sealed, run `make vault-init` to unseal.

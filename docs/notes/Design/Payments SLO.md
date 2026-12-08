@@ -73,7 +73,7 @@ error ratio = bad / valid          SLI = 1 − error ratio
 - **`declined` counts as good.** A decline is a correct, final answer ("insufficient funds"). The system worked; the card didn't.
 - **`failed` counts as good.** It means the acquirer rejected our request (a 4xx from it), so the outcome is final. It should be rare. If it isn't, that's a bug for the *Payments by outcome* panel, not an availability problem.
 - **`4xx` excluded.** A client sending invalid JSON isn't our unreliability. Counting it would let one broken client burn our budget.
-- **Probes and `/metrics` never appear.** They're routed outside the metrics middleware (`routes::ops()` in the API), so roughly 30 always-successful probe requests a minute don't inflate the SLI. A test (`probes_are_not_counted`) guards this.
+- **Probes and `/metrics` never appear.** They're routed outside the metrics middleware (`routes::probes()` in the API; `/metrics` is on its own port since Phase 4), so roughly 30 always-successful probe requests a minute don't inflate the SLI. A test (`probes_are_not_counted`) guards this.
 - **Timeouts are counted.** The metrics middleware sits *outside* the timeout layer, so a request cut off at 10 s is recorded as `503`. (See `router()` in `app/src/lib.rs`.)
 - **`GET /v1/payments/{id}` isn't in the SLO.** Reads are cheap and don't involve the acquirer; the promise that matters is "you can pay". A read SLO could be added later as a second `slos:` entry.
 

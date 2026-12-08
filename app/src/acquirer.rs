@@ -50,6 +50,7 @@ struct AuthorizeResponse {
 
 impl AcquirerClient {
     pub fn new(base_url: &str, timeout: Duration, retries: u32) -> Self {
+        crate::install_tls_backend();
         let http = reqwest::Client::builder()
             // Fail fast if the acquirer isn't even reachable.
             .connect_timeout(Duration::from_millis(500))

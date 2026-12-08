@@ -87,11 +87,11 @@ async fn rejects_invalid_requests() {
 
 #[tokio::test]
 async fn metrics_use_route_templates() {
-    let (app, _, _) = app().await;
+    let (app, state, _) = app().await;
     let id = uuid::Uuid::new_v4();
     send(&app, get(&format!("/v1/payments/{id}"))).await;
 
-    let (status, _, metrics) = send(&app, get("/metrics")).await;
+    let (status, _, metrics) = send(&metrics_app(&state), get("/metrics")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         metrics.contains(r#"route="/v1/payments/{id}""#),
@@ -110,10 +110,22 @@ async fn metrics_use_route_templates() {
 /// Probes and scrapes aren't client traffic: they must not count in the SLI.
 #[tokio::test]
 async fn probes_are_not_counted() {
-    let (app, _, _) = app().await;
+    let (app, state, _) = app().await;
     send(&app, get("/healthz/live")).await;
     send(&app, get("/healthz/ready")).await;
-    let (_, _, metrics) = send(&app, get("/metrics")).await;
+    let (_, _, metrics) = send(&metrics_app(&state), get("/metrics")).await;
     assert!(!metrics.contains(r#"route="/healthz"#), "{metrics}");
     assert!(!metrics.contains(r#"route="/metrics""#), "{metrics}");
+}
+
+/// `/metrics` is only on the metrics port (9090), so a NetworkPolicy can let
+/// Prometheus scrape without letting it call the payments API.
+#[tokio::test]
+async fn metrics_are_not_on_the_api_port() {
+    let (app, _, _) = app().await;
+    assert_eq!(send(&app, get("/metrics")).await.0, StatusCode::NOT_FOUND);
+}
+
+fn metrics_app(state: &payments_api::AppState) -> axum::Router {
+    payments_api::metrics_router(state.metrics.clone())
 }

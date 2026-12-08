@@ -6,6 +6,8 @@
 #
 #   make e2e        (after `make platform vault-init vault-config deploy acquirer-deploy`)
 #
+# Needs: kubectl, curl, jq, openssl (and docker for the k3s check).
+#
 # Only test card numbers. Creates a few test payments; nothing else changes.
 set -euo pipefail
 
@@ -79,16 +81,50 @@ req GET /metrics
 check "/metrics not exposed on the ingress: 404" "$code" 404
 
 echo "== No card numbers in logs (PCI-DSS Req 3.3/3.4)"
-for ns in payments acquirer; do
+# Vault's logs include its audit log; it receives the number base64-encoded.
+PAN_B64=$(printf %s "$TEST_PAN" | base64)
+for ns in payments acquirer vault; do
   kubectl -n "$ns" logs --all-containers --prefix --tail=-1 -l 'app.kubernetes.io/name' > "$TMP/logs-$ns" 2>/dev/null || true
   lines=$(wc -l < "$TMP/logs-$ns")
-  if grep -q "$TEST_PAN" "$TMP/logs-$ns"; then fail "full card number in $ns logs"; else pass "no full card number in $ns logs ($lines lines)"; fi
+  if grep -q -e "$TEST_PAN" -e "$PAN_B64" "$TMP/logs-$ns"; then fail "card number in $ns logs"; else pass "no card number in $ns logs ($lines lines)"; fi
 done
 # Guard against a false pass on empty or wrong logs: this run's payment must be
 # there, with the card masked.
 grep "$id" "$TMP/logs-payments" > "$TMP/this-payment" || true
 if grep -q '\*\*\*\*1111' "$TMP/this-payment"; then pass "this run's payment is logged, card masked as ****1111"
 else fail "this run's payment not found in the API logs (masked card)"; fi
+
+echo "== Card data at rest (PCI-DSS Req 3.5)"
+# This run's payment, read straight from Postgres inside the database pod.
+db=$(kubectl -n payments get pod -l cnpg.io/cluster=payments-db,cnpg.io/instanceRole=primary -o name)
+row=$(kubectl -n payments exec "$db" -c postgres -- psql -d payments -Atc \
+  "SELECT row_to_json(p) FROM payments p WHERE id = '$id'" 2>/dev/null || true)
+check "card stored as Vault ciphertext (vault:v1:...)" "$(jq -r '.card_ciphertext // "" | test("^vault:v[0-9]+:")' <<<"$row" 2>/dev/null)" true
+check "  and as an HMAC fingerprint" "$(jq -r '.card_hmac // "" | test("^vault:v[0-9]+:")' <<<"$row" 2>/dev/null)" true
+if grep -q "$TEST_PAN" <<<"$row"; then fail "  full card number in the database row"; else pass "  no full card number in the database row"; fi
+grep -h '"transit/encrypt/card-pan"' "$TMP/logs-vault" > "$TMP/audit-encrypt" || true
+if grep -q '"service_account_name":"payments-api"' "$TMP/audit-encrypt"; then pass "  Vault's audit log shows the API's encrypt calls"
+else fail "  no encrypt call by service account payments-api in Vault's audit log"; fi
+
+echo "== Vault: who may do what"
+# login SERVICE_ACCOUNT [AUDIENCE] → Vault's answer to a login with that
+# account's token (a fresh 10-minute one), as role payments-api.
+login() {
+  kubectl -n payments create token "$1" ${2:+--audience "$2"} --duration 10m \
+    | kubectl -n vault exec -i vault-0 -c vault -- vault write -field=token auth/kubernetes/login role=payments-api jwt=- 2>&1 || true
+}
+api_token=$(login payments-api vault)
+case "$api_token" in hvs.*) pass "the API's service account can log in" ;; *) fail "API login: $api_token" ;; esac
+case "$(login default vault)" in *"service account name not authorized"*) pass "  any other service account is refused" ;; *) fail "  another service account was not refused" ;; esac
+case "$(login payments-api)" in *"invalid audience"*) pass "  a token not issued for Vault is refused" ;; *) fail "  a token without audience vault was not refused" ;; esac
+# The API's own Vault token, on this run's ciphertext. (Its tokens can't even
+# revoke themselves: no default policy. It expires in 15 minutes.)
+ciphertext=$(jq -r '.card_ciphertext // empty' <<<"$row" 2>/dev/null || true)
+decrypt=$(printf %s "$api_token" | kubectl -n vault exec -i vault-0 -c vault -- \
+  sh -c "VAULT_TOKEN=\$(cat) vault write transit/decrypt/card-pan ciphertext='$ciphertext'" 2>&1 || true)
+# (Without a ciphertext the refusal would prove nothing: fail instead.)
+if [ -n "$ciphertext" ] && grep -q "permission denied" <<<"$decrypt"; then pass "  the API's Vault token can't decrypt (403)"
+else fail "  decrypt not tested or not denied: ${decrypt:-no ciphertext}"; fi
 
 echo "== Security platform"
 health=$(kubectl get --raw "$VAULT/sys/health" 2>/dev/null || true)

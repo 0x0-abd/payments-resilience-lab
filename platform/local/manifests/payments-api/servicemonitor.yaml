@@ -1,5 +1,5 @@
 # Tells Prometheus to scrape our API: "find the Services labelled
-# payments-api, and fetch /metrics from their `http` port every 15 s".
+# payments-api, and fetch /metrics from their `metrics` port every 15 s".
 # A ServiceMonitor is a custom resource added by the Prometheus Operator
 # (kube-prometheus-stack, installed by Terraform). Prometheus scrapes every
 # pod behind the Service, so both replicas are counted.
@@ -15,6 +15,6 @@ spec:
     matchLabels:
       app.kubernetes.io/name: payments-api
   endpoints:
-    - port: http
+    - port: metrics
       path: /metrics
       interval: 15s

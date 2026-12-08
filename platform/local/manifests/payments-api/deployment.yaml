@@ -28,8 +28,10 @@ spec:
       # Time between SIGTERM and SIGKILL. Must exceed:
       #   SHUTDOWN_DRAIN_SECS (5) + REQUEST_TIMEOUT_MS (10 s) + margin
       terminationGracePeriodSeconds: 30
-      # The API never calls the Kubernetes API, so don't give it a token.
-      # (Phase 4's Vault login will use a dedicated projected token instead.)
+      # Our identity for the Vault login (serviceaccount.yaml).
+      serviceAccountName: payments-api
+      # The API never calls the Kubernetes API, so no general token; only the
+      # narrow Vault token in the `vault` volume below.
       automountServiceAccountToken: false
       # Spread the replicas over different nodes when possible, so losing one
       # node doesn't take both. ScheduleAnyway: still start if it can't spread.
@@ -59,9 +61,25 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+            # /metrics only, for Prometheus: a separate port so the
+            # NetworkPolicy can allow scraping without allowing payments.
+            - name: metrics
+              containerPort: 9090
           env:
             - name: LISTEN_ADDR
               value: "0.0.0.0:8080"
+            - name: METRICS_ADDR
+              value: "0.0.0.0:9090"
+            # Card numbers are encrypted by Vault (transit). TLS, verified
+            # against our internal CA only.
+            - name: VAULT_ADDR
+              value: "https://vault.vault.svc:8200"
+            - name: VAULT_ROLE
+              value: payments-api
+            - name: VAULT_JWT_FILE
+              value: /var/run/secrets/vault/token
+            - name: VAULT_CA_FILE
+              value: /var/run/secrets/vault/ca.crt
             # Timeout budget (checked at startup; the app refuses to start if wrong):
             #   ACQUIRER_TIMEOUT_MS × (ACQUIRER_RETRIES + 1) + backoff (0.3 s) = 6.3 s
             #   < REQUEST_TIMEOUT_MS (10 s)
@@ -114,6 +132,9 @@ spec:
             - name: db-credentials
               mountPath: /etc/db       # the whole directory, not subPath: then the
               readOnly: true           # file updates when the Secret changes
+            - name: vault
+              mountPath: /var/run/secrets/vault
+              readOnly: true
           securityContext:         # container level
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true   # the app writes nothing to disk
@@ -130,3 +151,23 @@ spec:
               - key: uri
                 path: uri
             defaultMode: 0440      # owner + group (65532, via fsGroup) can read
+        # Everything the Vault login needs, as files in /var/run/secrets/vault:
+        - name: vault
+          projected:
+            defaultMode: 0440
+            sources:
+              # A token proving "I am service account payments-api", valid
+              # only for audience `vault` (useless against the Kubernetes API
+              # or anything else) and for 10 minutes. The kubelet replaces it
+              # before it expires; the API re-reads it at each login.
+              - serviceAccountToken:
+                  audience: vault
+                  expirationSeconds: 600
+                  path: token
+              # Our internal CA (public certificate, copied here by
+              # trust-manager), to verify Vault's certificate.
+              - configMap:
+                  name: internal-ca
+                  items:
+                    - key: ca.crt
+                      path: ca.crt

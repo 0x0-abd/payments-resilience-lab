@@ -16,3 +16,6 @@ spec:
     - name: http
       port: 8080                   # the Service's port
       targetPort: http             # the container port named "http"
+    - name: metrics
+      port: 9090                   # /metrics, for Prometheus only
+      targetPort: metrics

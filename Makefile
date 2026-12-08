@@ -127,9 +127,10 @@ deploy: import apply ## Build, import and deploy the database and the API (run `
 apply: ## Apply the database and API manifests for payments-api:$(TAG), no build
 	kubectl apply -f $(MANIFESTS)/payments-db/cluster.yaml -f $(MANIFESTS)/payments-db/podmonitor.yaml
 	kubectl -n payments wait cluster/payments-db --for=condition=Ready --timeout=300s
+	kubectl apply -f $(MANIFESTS)/payments-api/serviceaccount.yaml
 	sed 's|__TAG__|$(TAG)|' $(MANIFESTS)/payments-api/deployment.yaml | kubectl apply -f -
 	kubectl apply -f $(MANIFESTS)/payments-api/service.yaml -f $(MANIFESTS)/payments-api/ingress.yaml \
-	  -f $(MANIFESTS)/payments-api/servicemonitor.yaml -f $(SLO_RULES)
+	  -f $(MANIFESTS)/payments-api/servicemonitor.yaml -f $(SLO_RULES) -f $(MANIFESTS)/payments-api/alerts.yaml
 	@# Grafana loads any ConfigMap labelled grafana_dashboard=1 (any namespace).
 	kubectl -n payments create configmap payments-slo-dashboard \
 	  --from-file=$(MANIFESTS)/payments-api/dashboard-slo.json --dry-run=client -o yaml \

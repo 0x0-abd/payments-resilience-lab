@@ -6,6 +6,7 @@ mod common;
 use common::{app, create, send, test_repo, valid_body};
 use payments_api::domain::{Currency, PaymentStatus};
 use payments_api::repo::{Inserted, Payment};
+use payments_api::vault::EncryptedCard;
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -51,7 +52,9 @@ async fn settled_payment_is_not_overwritten() {
     };
     let key = Uuid::new_v4().to_string();
     assert!(matches!(
-        repo.insert_or_get(&key, payment.clone()).await.unwrap(),
+        repo.insert_or_get(&key, payment.clone(), &encrypted_card())
+            .await
+            .unwrap(),
         Inserted::New(_)
     ));
 
@@ -107,4 +110,11 @@ where
         out.push(h.await.unwrap());
     }
     out
+}
+
+fn encrypted_card() -> EncryptedCard {
+    EncryptedCard {
+        ciphertext: "vault:v1:test".to_owned(),
+        hmac: "vault:v1:test".to_owned(),
+    }
 }

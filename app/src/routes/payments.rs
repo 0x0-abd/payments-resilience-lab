@@ -38,6 +38,11 @@ pub async fn create(
         ));
     }
 
+    // Encrypted by Vault before anything is stored. If Vault is down: 503,
+    // nothing stored, acquirer not called, so the client's retry with the
+    // same key starts cleanly. (A replay also calls Vault: simpler, and cheap.)
+    let card = state.vault.protect(&req.card_number).await?;
+
     // Stored as `pending` BEFORE calling the acquirer: the intent is on record
     // even if we crash mid-call. (Phase 6 reconciliation settles leftovers.)
     let payment = Payment {
@@ -49,7 +54,7 @@ pub async fn create(
         status: PaymentStatus::Pending,
         acquirer_ref: None,
     };
-    let payment = match state.repo.insert_or_get(key, payment).await? {
+    let payment = match state.repo.insert_or_get(key, payment, &card).await? {
         Inserted::New(p) => p,
         // Same key again: return what we have (possibly still pending from a
         // request in flight) and call the acquirer no second time.
