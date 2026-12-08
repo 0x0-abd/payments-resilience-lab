@@ -28,9 +28,12 @@ pub struct Config {
     /// File holding the database URL (a mounted Secret): the credentials are
     /// never in an environment variable. See the API architecture note.
     pub database_url_file: PathBuf,
-    /// `require` = always encrypted. Phase 4 moves to `verify-full` (also
-    /// checks the server's certificate against the cluster's CA).
+    /// `require` = always encrypted. `verify-full` (the cluster) also checks
+    /// the server's certificate and name against `database_ssl_root_cert`, so
+    /// nothing in between can pretend to be the database.
     pub database_ssl_mode: PgSslMode,
+    /// The database's CA certificate (CloudNativePG's own CA).
+    pub database_ssl_root_cert: Option<PathBuf>,
     /// Per pod. Connection budget: replicas × this < Postgres max_connections.
     pub db_max_connections: u32,
     /// Must be https:// (checked at startup).
@@ -55,6 +58,7 @@ impl Config {
             acquirer_retries: var_or("ACQUIRER_RETRIES", "2")?,
             database_url_file: required("DATABASE_URL_FILE")?,
             database_ssl_mode: var_or("DATABASE_SSL_MODE", "require")?,
+            database_ssl_root_cert: env::var("DATABASE_SSL_ROOT_CERT").ok().map(PathBuf::from),
             db_max_connections: var_or("DB_MAX_CONNECTIONS", "10")?,
             vault_addr: required("VAULT_ADDR")?,
             vault_role: var_or("VAULT_ROLE", "payments-api")?,

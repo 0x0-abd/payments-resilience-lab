@@ -33,9 +33,14 @@ pub fn test_database_url() -> String {
 
 pub async fn test_repo() -> PgRepo {
     // No TLS: the test container has none. Production uses `require`.
-    PgRepo::connect(&test_database_url(), sqlx::postgres::PgSslMode::Disable, 5)
-        .await
-        .expect("connect to the test database; start it with `make test-db`")
+    PgRepo::connect(
+        &test_database_url(),
+        sqlx::postgres::PgSslMode::Disable,
+        None,
+        5,
+    )
+    .await
+    .expect("connect to the test database; start it with `make test-db`")
 }
 
 /// Per-attempt acquirer timeout in tests: short, so timeout tests are quick.

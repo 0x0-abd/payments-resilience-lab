@@ -1,0 +1,144 @@
+# Network rules for namespace `payments` (the API and its database).
+#
+# A NetworkPolicy is a firewall rule for pods, chosen by label. Once any
+# policy selects a pod, all traffic not allowed by some policy is dropped.
+# k3s enforces them with its built-in network policy controller.
+#
+# The traffic that may exist (everything else is dropped):
+#   Traefik (kube-system)      → API :8080        client requests
+#   Prometheus (observability) → API :9090, DB :9187   metrics
+#   API → DB :5432, Vault :8200, acquirer :8080, DNS
+#   CNPG operator (cnpg-system) → DB :8000        instance status
+#   DB → DB :5432 (replicas, Phase 5), DB → Kubernetes API, DNS
+# Kubelet health probes come from the node itself; k3s always allows those.
+#
+# Done-when check: scripts/e2e.sh starts a pod here that matches no rule
+# and proves it can't reach the database, Vault or the API.
+# Mapped to PCI-DSS Req 1 (network security controls) and DORA Art. 9
+# (protection: network segmentation).
+
+# 1. Default deny: every pod in the namespace, both directions.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: payments
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# 2. Every pod may look up names (CoreDNS in kube-system).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+  namespace: payments
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+# 3. The API: who may call it, and whom it may call.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payments-api
+  namespace: payments
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: payments-api}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # Client traffic only through the ingress controller.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: traefik}
+      ports:
+        - {protocol: TCP, port: 8080}
+    # Prometheus reads /metrics on its own port, and can't call the API.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports:
+        - {protocol: TCP, port: 9090}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {cnpg.io/cluster: payments-db}
+      ports:
+        - {protocol: TCP, port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: vault}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: vault}
+      ports:
+        - {protocol: TCP, port: 8200}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: acquirer}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: mock-acquirer}
+      ports:
+        - {protocol: TCP, port: 8080}
+---
+# 4. The database (all CloudNativePG pods of cluster payments-db, including
+#    its short-lived bootstrap jobs).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: payments-db
+  namespace: payments
+spec:
+  podSelector:
+    matchLabels: {cnpg.io/cluster: payments-db}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    # SQL: the API, and other instances of the same cluster (replication).
+    - from:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: payments-api}
+        - podSelector:
+            matchLabels: {cnpg.io/cluster: payments-db}
+      ports:
+        - {protocol: TCP, port: 5432}
+    # The operator asks each instance for its status.
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: cnpg-system}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: cloudnative-pg}
+      ports:
+        - {protocol: TCP, port: 8000}
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports:
+        - {protocol: TCP, port: 9187}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {cnpg.io/cluster: payments-db}
+      ports:
+        - {protocol: TCP, port: 5432}
+    # The instance manager reads its Secrets and reports status through the
+    # Kubernetes API. The API server isn't a pod, so it's named by address:
+    # filled in by `make apply` (see Makefile, APISERVER_*).
+    - to:
+        - ipBlock: {cidr: __APISERVER_IP__/32}
+      ports:
+        - {protocol: TCP, port: __APISERVER_PORT__}

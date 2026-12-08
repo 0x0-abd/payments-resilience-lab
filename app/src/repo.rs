@@ -56,9 +56,13 @@ impl PgRepo {
     pub async fn connect(
         url: &str,
         ssl_mode: PgSslMode,
+        ssl_root_cert: Option<&std::path::Path>,
         max_connections: u32,
     ) -> Result<Self, sqlx::Error> {
-        let options = PgConnectOptions::from_str(url)?.ssl_mode(ssl_mode);
+        let mut options = PgConnectOptions::from_str(url)?.ssl_mode(ssl_mode);
+        if let Some(ca) = ssl_root_cert {
+            options = options.ssl_root_cert(ca);
+        }
         let pool = PgPoolOptions::new()
             .max_connections(max_connections)
             // A request waiting longer than this for a free connection fails

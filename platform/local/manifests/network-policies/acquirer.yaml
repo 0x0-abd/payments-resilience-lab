@@ -1,0 +1,35 @@
+# Network rules for namespace `acquirer` (the simulated third party).
+# Only the payments API calls it; Prometheus reads its metrics (same port:
+# it's a mock, so no separate metrics port). It calls nothing itself.
+# Mapped to PCI-DSS Req 1.
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: acquirer
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mock-acquirer
+  namespace: acquirer
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: mock-acquirer}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: payments}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: payments-api}
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: prometheus}
+      ports:
+        - {protocol: TCP, port: 8080}

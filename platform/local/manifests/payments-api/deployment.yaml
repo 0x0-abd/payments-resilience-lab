@@ -96,9 +96,13 @@ spec:
             # A path, not a secret: the URL (with password) is in the mounted file.
             - name: DATABASE_URL_FILE
               value: /etc/db/uri
-            # Always encrypted. Phase 4: verify-full (also checks the certificate).
+            # Encrypted, and the server must prove it's our database: its
+            # certificate must be signed by the database's CA and name the host
+            # we connect to (payments-db-rw.payments).
             - name: DATABASE_SSL_MODE
-              value: require
+              value: verify-full
+            - name: DATABASE_SSL_ROOT_CERT
+              value: /etc/db/ca.crt
             # Per pod. Budget: replicas (2) × 10 = 20 < max_connections (100).
             - name: DB_MAX_CONNECTIONS
               value: "10"
@@ -141,16 +145,25 @@ spec:
             capabilities:
               drop: ["ALL"]
       volumes:
-        # Secret created by the CloudNativePG operator for user payments_api.
-        # Only the `uri` key is mounted, as file /etc/db/uri, kept in memory
-        # (tmpfs), never written to the node's disk.
+        # Two files in /etc/db, both from Secrets created by the CloudNativePG
+        # operator, kept in memory (tmpfs), never written to the node's disk:
+        #   uri     the database URL with user payments_api's password
+        #   ca.crt  the database's CA certificate. Only this key: the same
+        #           Secret also holds the CA's private key, which never leaves it.
         - name: db-credentials
-          secret:
-            secretName: payments-db-app
-            items:
-              - key: uri
-                path: uri
+          projected:
             defaultMode: 0440      # owner + group (65532, via fsGroup) can read
+            sources:
+              - secret:
+                  name: payments-db-app
+                  items:
+                    - key: uri
+                      path: uri
+              - secret:
+                  name: payments-db-ca
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
         # Everything the Vault login needs, as files in /var/run/secrets/vault:
         - name: vault
           projected:

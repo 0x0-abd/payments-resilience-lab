@@ -1,0 +1,22 @@
+{{- range $mode := list "enforce" "audit" }}
+---
+# Every image must name a version: a tag (not "latest") or a digest. Without
+# one, the same manifest can run different code tomorrow, and you can't tell
+# which version had a vulnerability or caused an incident.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-pinned-images-{{ $mode }}
+spec:
+  {{- include "mode.spec" (dict "mode" $mode "namespaces" $.Values.enforceNamespaces) | nindent 2 }}
+  validations:
+    # Pinned = has a digest, or a tag that isn't "latest". The tag is after the
+    # last ":" that comes after the last "/" (a ":" before it is a registry port).
+    - expression: >-
+        variables.containers.all(c,
+          c.image.contains('@sha256:') ||
+          (c.image.lastIndexOf(':') > c.image.lastIndexOf('/') && !c.image.endsWith(':latest')))
+      message: >-
+        Every container image must be pinned to a version tag or a digest
+        (no ":latest", no missing tag).
+{{- end }}
