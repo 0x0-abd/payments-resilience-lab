@@ -4,7 +4,7 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 
 > **Status:** the AWS layer is designed and validated, not deployed. The working system runs on k3d (local Kubernetes).
 >
-> Work in progress: Phase 2 of 7 done (Postgres, observability and a tested SLO on k3d). See [Roadmap](#roadmap).
+> Work in progress: Phase 3 of 7 done (Postgres, observability, a tested SLO, and a CI/CD pipeline that scans, tests on a real cluster and signs every image). See [Roadmap](#roadmap).
 
 ## What's in the repo
 
@@ -73,11 +73,24 @@ curl -X POST localhost:8080/v1/payments \
 
 Only test card numbers are ever used. The API never logs a full card number, and a test checks this.
 
+## CI/CD
+
+Every pull request runs: Rust checks and tests, cargo-deny, Terraform/TFLint/Trivy config checks, image build + Trivy scan + SBOM, and an end-to-end test on a throwaway k3d cluster with the whole platform. `develop` accepts changes only through pull requests with all of these green. After a merge, the scanned images are published to GHCR and signed keyless with cosign. Renovate proposes dependency updates weekly; a weekly scan rechecks what's published.
+
+Check that an image was built and signed by this repository's CI:
+
+```bash
+cosign verify \
+  --certificate-identity-regexp '^https://github.com/0x0-abd/payments-resilience-lab/\.github/workflows/ci\.yml@refs/heads/develop$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  ghcr.io/0x0-abd/payments-api:<commit>
+```
+
 ## Roadmap
 
 - [x] **Phase 1:** service and cluster: Rust API, container image, k3d, plain YAML deploy
 - [x] **Phase 2:** Terraform + Helm, PostgreSQL (CloudNativePG), Prometheus/Grafana/Loki, first SLO (evidence: [`compliance/evidence/phase-2/`](compliance/evidence/phase-2/slo-k6-run.md))
-- [ ] **Phase 3:** CI/CD: tests, Trivy, SBOM, image signing, Terraform checks, Renovate
+- [x] **Phase 3:** CI/CD: tests, cargo-deny, Trivy, SBOM, keyless image signing, Terraform checks, e2e on k3d, Renovate, weekly scan (evidence: [`compliance/evidence/phase-3/`](compliance/evidence/phase-3/vulnerable-crate-pr.md), [`compliance/vuln-log.md`](compliance/vuln-log.md))
 - [ ] **Phase 4:** security controls: Vault transit encryption, TLS, default-deny NetworkPolicies, Kyverno
 - [ ] **Phase 5:** resilience and evidence: Velero + Object Lock backups, DR drill, postmortem, control matrix
 - [ ] **Phase 6:** payment correctness and scale: pending payments + reconciliation, autoscaling
