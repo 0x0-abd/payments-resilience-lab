@@ -1,0 +1,42 @@
+# How our internal CA comes to exist, in three steps:
+#
+#   1. `selfsigned` issuer: signs a certificate with its own key. Used once,
+#      only to create the CA.
+#   2. Certificate `internal-root-ca` (isCA): the CA's key and certificate,
+#      stored in Secret `internal-root-ca` in the cert-manager namespace.
+#   3. ClusterIssuer `internal-ca`: signs certificates for any namespace with
+#      that CA. Everything else (ingress, Vault) asks this issuer.
+#
+# Lab only: in production the root key would live offline or in an HSM/KMS,
+# with an intermediate CA (e.g. AWS Private CA) doing the issuing.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: internal-root-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  commonName: payments-lab internal root CA
+  secretName: internal-root-ca
+  duration: 87600h    # 10 years: a root changes rarely
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned
+    kind: ClusterIssuer
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: internal-ca
+spec:
+  ca:
+    secretName: internal-root-ca   # looked up in the cert-manager namespace

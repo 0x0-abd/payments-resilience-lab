@@ -1,13 +1,13 @@
 ---
 phase: 4
-status: not-started
-started:
+status: in-progress
+started: 2026-12-08
 finished:
 ---
 
 # Phase 4 — Security controls
 
-**Goal:** Vault transit, cert-manager TLS, default-deny NetworkPolicies, Kyverno (see [[Admission policy]]).
+**Goal:** Vault transit, cert-manager TLS, default-deny NetworkPolicies, Kyverno (see [[Admission policy]]). Design choices: [[Security controls design]].
 
 **Done when:** the DB holds only ciphertext and a pod outside the allow-list can't reach it.
 

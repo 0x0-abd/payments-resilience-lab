@@ -1,0 +1,8 @@
+apiVersion: v2
+name: internal-pki
+description: >-
+  Our internal certificate authority (cert-manager), its trust bundle
+  (trust-manager) and the certificates issued from it. Installed by
+  Terraform after cert-manager and trust-manager (pki.tf).
+type: application
+version: 0.1.0

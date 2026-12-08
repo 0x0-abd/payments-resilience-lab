@@ -66,3 +66,43 @@ run "observability_is_restricted_and_pinned" {
     error_message = "node-exporter needs host access, which \"restricted\" forbids."
   }
 }
+
+run "security_components_are_restricted_and_pinned" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for ns in [kubernetes_namespace_v1.cert_manager, kubernetes_namespace_v1.vault] :
+      ns.metadata[0].labels["pod-security.kubernetes.io/enforce"] == "restricted"
+    ])
+    error_message = "cert-manager and vault namespaces must enforce Pod Security \"restricted\"."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in [helm_release.cert_manager, helm_release.trust_manager, helm_release.vault] :
+      can(regex("^v?[0-9]+\\.[0-9]+\\.[0-9]+$", r.version))
+    ])
+    error_message = "cert-manager, trust-manager and Vault charts must be pinned to an exact version."
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.vault.values[0]).global.tlsDisable == false
+    error_message = "Vault must serve TLS: card numbers travel API → Vault."
+  }
+
+  assert {
+    condition     = !strcontains(yamldecode(helm_release.vault.values[0]).server.standalone.config, "tls_disable")
+    error_message = "Vault's listener must not disable TLS."
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.vault.values[0]).server.image.tag != "latest"
+    error_message = "Vault's image must be pinned."
+  }
+
+  assert {
+    condition     = toset(yamldecode(file("values/trust-manager.yaml")).app.targetNamespaces) == toset(local.trust_namespaces)
+    error_message = "trust-manager's targetNamespaces must match the trust bundle's namespaces."
+  }
+}

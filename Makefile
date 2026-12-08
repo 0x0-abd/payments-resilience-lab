@@ -28,7 +28,7 @@ TF        := terraform -chdir=platform/local/terraform
 .PHONY: help test build run cluster stop start destroy platform platform-plan platform-test \
         import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward \
         test-db test-db-stop db-delete grafana prometheus slo slo-check load-slo deny \
-        apply acquirer-apply e2e
+        apply acquirer-apply e2e vault-init vault-config ca
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -92,11 +92,27 @@ platform-plan: ## Show what `make platform` would change, without changing anyth
 	$(TF) init -input=false
 	$(TF) plan
 
-platform-test: ## Run the Terraform tests (mocked provider, no cluster needed)
-	$(TF) init -input=false
-	$(TF) fmt -check -recursive
-	$(TF) validate
-	$(TF) test
+platform-test: ## Run the Terraform tests for the platform and Vault config (mocked, no cluster needed)
+	@for dir in platform/local/terraform platform/local/vault; do \
+	  echo "== $$dir"; \
+	  terraform -chdir=$$dir init -input=false -backend=false >/dev/null && \
+	  terraform -chdir=$$dir fmt -check -recursive && \
+	  terraform -chdir=$$dir validate && \
+	  terraform -chdir=$$dir test || exit 1; \
+	done
+
+# ---- Vault (installed by `make platform`; starts sealed and empty) ----------
+
+vault-init: ## Initialise Vault once (keys → .secrets/, gitignored) and unseal it; rerun after restarts
+	bash scripts/vault-init.sh
+
+vault-config: ## Apply transit key, policies and Kubernetes login to Vault (asks before applying)
+	bash scripts/vault-config.sh
+
+ca: ## Save our internal CA certificate to .secrets/internal-ca.crt (for curl --cacert)
+	@mkdir -p .secrets
+	kubectl -n payments get configmap internal-ca -o jsonpath='{.data.ca\.crt}' > .secrets/internal-ca.crt
+	@echo "saved .secrets/internal-ca.crt"
 
 # ---- payments API (plain YAML; namespaces come from `make platform`) --------
 

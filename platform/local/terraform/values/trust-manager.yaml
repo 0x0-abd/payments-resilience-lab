@@ -1,0 +1,22 @@
+# trust-manager (from the cert-manager project): copies our internal CA's
+# certificate (public part only) into a ConfigMap in every namespace that must
+# trust it. The API uses it to verify Vault's certificate; `make e2e` uses it
+# to verify the ingress certificate. The CA's private key never leaves the
+# cert-manager namespace.
+
+# Where the CA's Secret lives (the "trust namespace").
+app:
+  trust:
+    namespace: cert-manager
+  # Least privilege: it may only write ConfigMaps in these namespaces, instead
+  # of every namespace in the cluster.
+  targetNamespaces: [payments, vault]
+
+# Don't bundle the public internet CAs (the "default package"): our bundle
+# holds only our own CA. One container fewer, too.
+defaultPackage:
+  enabled: false
+
+resources:
+  requests: { cpu: 10m, memory: 32Mi }
+  limits: { cpu: 200m, memory: 128Mi }

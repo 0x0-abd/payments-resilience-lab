@@ -24,6 +24,10 @@
     "enabled": true,
     "schedule": ["* 0-5 * * 1"]
   },
+  "helm-values": {
+    "description": "Image tags pinned in our Helm values files (e.g. the Vault server image), not only files named values.yaml.",
+    "managerFilePatterns": ["/^platform/local/terraform/values/[^/]+\\.ya?ml$/"]
+  },
   "packageRules": [
     {
       "description": "Rust crates, minor and patch: one PR for both crates.",
