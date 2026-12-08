@@ -13,6 +13,9 @@ pub enum AppError {
     /// but never its message: serde errors quote the input, which may be a PAN.
     InvalidBody(StatusCode),
     NotFound,
+    /// A dependency we can't work without is down (Vault): try again later.
+    /// Nothing was stored, so a retry with the same Idempotency-Key is safe.
+    Unavailable,
     /// Something on our side failed (e.g. the database). Details go to the
     /// logs, never to the client.
     Internal,
@@ -23,6 +26,14 @@ impl From<sqlx::Error> for AppError {
     fn from(e: sqlx::Error) -> Self {
         tracing::error!(error = %e, "database error");
         Self::Internal
+    }
+}
+
+/// Card numbers are never stored unencrypted: no Vault, no payment.
+impl From<crate::vault::VaultError> for AppError {
+    fn from(e: crate::vault::VaultError) -> Self {
+        tracing::error!(error = %e, "card encryption unavailable");
+        Self::Unavailable
     }
 }
 
@@ -37,6 +48,10 @@ impl IntoResponse for AppError {
                  currency (3-letter ISO 4217 code) and card_number (string of 12-19 digits)",
             ),
             Self::NotFound => (StatusCode::NOT_FOUND, "not found"),
+            Self::Unavailable => (
+                StatusCode::SERVICE_UNAVAILABLE,
+                "temporarily unavailable, retry with the same Idempotency-Key",
+            ),
             Self::Internal => (StatusCode::INTERNAL_SERVER_ERROR, "internal error"),
         };
         (status, Json(json!({ "error": message }))).into_response()

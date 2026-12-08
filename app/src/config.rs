@@ -12,6 +12,8 @@ use sqlx::postgres::PgSslMode;
 
 pub struct Config {
     pub listen_addr: SocketAddr,
+    /// `/metrics` only (Prometheus), separate from the API port.
+    pub metrics_addr: SocketAddr,
     /// Upper bound for any request. Must exceed acquirer timeout × attempts
     /// (checked at startup).
     pub request_timeout: Duration,
@@ -31,12 +33,21 @@ pub struct Config {
     pub database_ssl_mode: PgSslMode,
     /// Per pod. Connection budget: replicas × this < Postgres max_connections.
     pub db_max_connections: u32,
+    /// Must be https:// (checked at startup).
+    pub vault_addr: String,
+    /// Vault role for the Kubernetes login.
+    pub vault_role: String,
+    /// The pod's service-account token for audience `vault` (projected volume).
+    pub vault_jwt_file: PathBuf,
+    /// Our internal CA: the only CA trusted for Vault's certificate.
+    pub vault_ca_file: PathBuf,
 }
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
         Ok(Self {
             listen_addr: var_or("LISTEN_ADDR", "0.0.0.0:8080")?,
+            metrics_addr: var_or("METRICS_ADDR", "0.0.0.0:9090")?,
             request_timeout: Duration::from_millis(var_or("REQUEST_TIMEOUT_MS", "10000")?),
             shutdown_drain: Duration::from_secs(var_or("SHUTDOWN_DRAIN_SECS", "5")?),
             acquirer_url: var_or("ACQUIRER_URL", "http://127.0.0.1:8180")?,
@@ -45,6 +56,10 @@ impl Config {
             database_url_file: required("DATABASE_URL_FILE")?,
             database_ssl_mode: var_or("DATABASE_SSL_MODE", "require")?,
             db_max_connections: var_or("DB_MAX_CONNECTIONS", "10")?,
+            vault_addr: required("VAULT_ADDR")?,
+            vault_role: var_or("VAULT_ROLE", "payments-api")?,
+            vault_jwt_file: var_or("VAULT_JWT_FILE", "/var/run/secrets/vault/token")?,
+            vault_ca_file: var_or("VAULT_CA_FILE", "/var/run/secrets/vault/ca.crt")?,
         })
     }
 }

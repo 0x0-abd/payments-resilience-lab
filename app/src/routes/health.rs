@@ -15,11 +15,13 @@ pub async fn live() -> StatusCode {
 }
 
 /// Readiness: should this pod get traffic? 503 once shutdown has started, or
-/// when the database doesn't answer. (Phase 4 adds a Vault check.)
+/// when the database doesn't answer.
 ///
-/// Deliberately NOT checked: the acquirer. If it's down we still answer
-/// (`202 pending`); making readiness depend on a third party would turn its
-/// outage into ours.
+/// Deliberately NOT checked:
+/// - the acquirer. If it's down we still answer (`202 pending`); making
+///   readiness depend on a third party would turn its outage into ours.
+/// - Vault. If it's sealed, new payments get 503 but reading payments still
+///   works. Unready pods would serve nothing at all.
 pub async fn ready(State(state): State<AppState>) -> StatusCode {
     if state.shutting_down.load(Ordering::Relaxed) {
         return StatusCode::SERVICE_UNAVAILABLE;

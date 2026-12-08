@@ -10,7 +10,9 @@ use axum::body::{Body, to_bytes};
 use axum::http::{HeaderMap, Request, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
-use payments_api::{AppState, acquirer::AcquirerClient, repo::PgRepo, telemetry};
+use payments_api::{
+    AppState, acquirer::AcquirerClient, repo::PgRepo, telemetry, vault::VaultClient,
+};
 use serde_json::json;
 use tower::ServiceExt;
 
@@ -25,11 +27,13 @@ const DEFAULT_TEST_DATABASE_URL: &str = "postgres://postgres:test@127.0.0.1:5543
 /// on purpose (that's what the idempotency tests check).
 static RUN_ID: LazyLock<String> = LazyLock::new(|| uuid::Uuid::new_v4().simple().to_string());
 
+pub fn test_database_url() -> String {
+    std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_TEST_DATABASE_URL.to_owned())
+}
+
 pub async fn test_repo() -> PgRepo {
-    let url =
-        std::env::var("TEST_DATABASE_URL").unwrap_or_else(|_| DEFAULT_TEST_DATABASE_URL.to_owned());
     // No TLS: the test container has none. Production uses `require`.
-    PgRepo::connect(&url, sqlx::postgres::PgSslMode::Disable, 5)
+    PgRepo::connect(&test_database_url(), sqlx::postgres::PgSslMode::Disable, 5)
         .await
         .expect("connect to the test database; start it with `make test-db`")
 }
@@ -116,12 +120,118 @@ impl FakeAcquirer {
     }
 }
 
+/// A stand-in Vault on a random local port (plain HTTP): Kubernetes login
+/// and transit encrypt/hmac, with fake but well-formed answers. The real
+/// Vault, its policies and TLS are tested by `make e2e` on the cluster.
+#[derive(Clone, Default)]
+pub struct FakeVault {
+    pub sealed: Arc<AtomicBool>,
+    /// Tokens handed out and still valid. Clear to simulate a revoked token.
+    pub tokens: Arc<Mutex<Vec<String>>>,
+    pub logins: Arc<Mutex<u32>>,
+    /// Request bodies of every transit call, in order.
+    pub transit_calls: Arc<Mutex<Vec<serde_json::Value>>>,
+}
+
+pub const FAKE_JWT: &str = "fake-service-account-token";
+
+impl FakeVault {
+    pub fn logins(&self) -> u32 {
+        *self.logins.lock().unwrap()
+    }
+
+    async fn start() -> (Self, String) {
+        use axum::extract::Path;
+        use serde_json::Value;
+        let fake = Self::default();
+        let (login, transit) = (fake.clone(), fake.clone());
+        let router = Router::new()
+            .route(
+                "/v1/auth/kubernetes/login",
+                post(move |axum::Json(body): axum::Json<Value>| {
+                    let fake = login.clone();
+                    async move {
+                        if fake.sealed.load(std::sync::atomic::Ordering::Relaxed) {
+                            return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                        }
+                        if body["role"] != "payments-api" || body["jwt"] != FAKE_JWT {
+                            return StatusCode::FORBIDDEN.into_response();
+                        }
+                        let mut logins = fake.logins.lock().unwrap();
+                        *logins += 1;
+                        let token = format!("fake-token-{logins}");
+                        fake.tokens.lock().unwrap().push(token.clone());
+                        axum::Json(
+                            json!({ "auth": { "client_token": token, "lease_duration": 900 } }),
+                        )
+                        .into_response()
+                    }
+                }),
+            )
+            .route(
+                "/v1/transit/{op}/card-pan",
+                post(
+                    move |Path(op): Path<String>,
+                          headers: HeaderMap,
+                          axum::Json(body): axum::Json<Value>| {
+                        let fake = transit.clone();
+                        async move {
+                            if fake.sealed.load(std::sync::atomic::Ordering::Relaxed) {
+                                return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                            }
+                            let token = headers.get("x-vault-token").and_then(|v| v.to_str().ok());
+                            if !fake
+                                .tokens
+                                .lock()
+                                .unwrap()
+                                .iter()
+                                .any(|t| Some(t.as_str()) == token)
+                            {
+                                return StatusCode::FORBIDDEN.into_response();
+                            }
+                            fake.transit_calls.lock().unwrap().push(body);
+                            let field = if op == "encrypt" {
+                                "ciphertext"
+                            } else {
+                                "hmac"
+                            };
+                            axum::Json(json!({ "data": { field: format!("vault:v1:fake-{op}") } }))
+                                .into_response()
+                        }
+                    },
+                ),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        (fake, url)
+    }
+}
+
+/// The service-account token file the API reads at login.
+fn fake_jwt_file() -> std::path::PathBuf {
+    static FILE: LazyLock<std::path::PathBuf> = LazyLock::new(|| {
+        let path = std::env::temp_dir().join(format!("payments-api-test-jwt-{}", *RUN_ID));
+        std::fs::write(&path, FAKE_JWT).unwrap();
+        path
+    });
+    FILE.clone()
+}
+
 /// The API wired to a fake acquirer that approves everything.
 pub async fn app() -> (Router, AppState, FakeAcquirer) {
+    let (app, state, acquirer, _) = app_with_vault().await;
+    (app, state, acquirer)
+}
+
+/// Same, plus the fake Vault, for the tests that inspect or break it.
+pub async fn app_with_vault() -> (Router, AppState, FakeAcquirer, FakeVault) {
     let (acquirer, url) = FakeAcquirer::start(Behaviour::Approve).await;
+    let (vault, vault_url) = FakeVault::start().await;
     let state = AppState {
         repo: test_repo().await,
         acquirer: AcquirerClient::new(&url, ACQUIRER_TIMEOUT, ACQUIRER_RETRIES),
+        vault: VaultClient::new(&vault_url, "payments-api", fake_jwt_file(), None).unwrap(),
         metrics: telemetry::metrics_handle(),
         shutting_down: Arc::new(AtomicBool::new(false)),
     };
@@ -129,6 +239,7 @@ pub async fn app() -> (Router, AppState, FakeAcquirer) {
         payments_api::router(state.clone(), Duration::from_secs(10)),
         state,
         acquirer,
+        vault,
     )
 }
 

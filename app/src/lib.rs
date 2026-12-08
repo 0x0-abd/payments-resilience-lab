@@ -10,6 +10,7 @@ pub mod error;
 pub mod repo;
 pub mod routes;
 pub mod telemetry;
+pub mod vault;
 
 use std::sync::{Arc, atomic::AtomicBool};
 use std::time::Duration;
@@ -28,9 +29,19 @@ use tracing::Level;
 pub struct AppState {
     pub repo: repo::PgRepo,
     pub acquirer: acquirer::AcquirerClient,
+    pub vault: vault::VaultClient,
     pub metrics: PrometheusHandle,
     /// Set on SIGTERM; `/healthz/ready` then returns 503 so Kubernetes stops routing to us.
     pub shutting_down: Arc<AtomicBool>,
+}
+
+/// reqwest is built without a crypto backend of its own (see Cargo.toml), so
+/// every HTTP client needs this first. Installing twice is harmless.
+/// `ring` is deprecated in rustls for lacking post-quantum key exchange (only
+/// aws-lc-rs has it); sqlx uses ring too. Fine for in-cluster hops.
+pub(crate) fn install_tls_backend() {
+    #[allow(deprecated)]
+    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 pub const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
@@ -38,7 +49,8 @@ pub const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 /// The full HTTP stack: routes plus middleware.
 ///
 /// Only the client-facing routes (`routes::api`) get the middleware below;
-/// probes and `/metrics` (`routes::ops`) are merged in without it.
+/// the probes (`routes::probes`) are merged in without it. `/metrics` is on
+/// its own port: see `metrics_router`.
 ///
 /// Middleware order, outer to inner (a request passes through them top to bottom):
 /// 1. set `x-request-id` (keeps the caller's id, or generates a UUID), copy it to the response
@@ -62,6 +74,16 @@ pub fn router(state: AppState, request_timeout: Duration) -> Router {
 
     routes::api()
         .layer(middleware)
-        .merge(routes::ops())
+        .merge(routes::probes())
         .with_state(state)
+}
+
+/// `/metrics` alone, served on its own port (9090). NetworkPolicies filter by
+/// port, not path: Prometheus may reach 9090 only, and only Traefik may reach
+/// the API on 8080.
+pub fn metrics_router(metrics: PrometheusHandle) -> Router {
+    Router::new().route(
+        "/metrics",
+        axum::routing::get(move || std::future::ready(metrics.render())),
+    )
 }
