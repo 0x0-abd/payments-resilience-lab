@@ -40,7 +40,7 @@ The check names the advisory, the exact line in `Cargo.lock`, and the fix.
 
 ## Merge blocked
 
-At the time of this run, `develop` had no ruleset yet, so GitHub reported the PR as `mergeStateStatus: UNSTABLE`: failing, but still mergeable by hand. Once the ruleset (Phase 3 step 6) requires the checks, the same PR shows as blocked. That result is added below when step 6 is done.
+At the time of this run, `develop` had no ruleset yet, so GitHub reported the PR as `mergeStateStatus: UNSTABLE`: failing, but still mergeable by hand. On 2026-12-08 the ruleset on `develop` made all 7 checks required (see `branch-protection.md`), so with this check failing the PR could no longer be merged by anyone, admins included. It was then closed unmerged (15:39 UTC).
 
 ## Real finding from the same gate
 

@@ -1,0 +1,145 @@
+# Weekly security scan of what is already published.
+#
+# Why: CI scans an image once, when it's built. New vulnerabilities are
+# published every day for code that hasn't changed, so the same image can be
+# clean on Monday and vulnerable on Friday. This re-checks, every week:
+#   - the images published from the current develop commit (signature first,
+#     then Trivy, including vulnerabilities with no fix yet);
+#   - both crates against the latest RustSec advisories (cargo-deny);
+#   - Terraform, Kubernetes YAML and Dockerfiles (Trivy config).
+# Any finding opens (or updates) one GitHub issue labelled `security`; the
+# decision taken is then recorded in compliance/vuln-log.md.
+# Mapped to PCI-DSS Req 6.3 and 11.3 (regular vulnerability scans), DORA Art. 9.
+name: Weekly security scan
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"     # Mondays 06:00 UTC
+  workflow_dispatch:        # and by hand: gh workflow run weekly-scan.yml
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    name: weekly scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      issues: write         # open or update the findings issue
+      actions: read         # find the last successful CI run on develop
+    env:
+      TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+      REGISTRY: ghcr.io/${{ github.repository_owner }}
+      IDENTITY: ^https://github.com/${{ github.repository }}/\.github/workflows/ci\.yml@refs/heads/develop$
+      ISSUER: https://token.actions.githubusercontent.com
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      # The newest develop commit may still be in CI (or have failed), so it
+      # has no image yet. Scan the latest one that was actually published.
+      - name: Find the latest published commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --branch develop --event push \
+                --status success --limit 1 --json headSha --jq '.[0].headSha')
+          [ -n "$sha" ] || { echo "no successful CI run on develop"; exit 1; }
+          echo "PUBLISHED=$sha" >> "$GITHUB_ENV"
+          echo "Scanning images published from \`$sha\`" >> "$GITHUB_STEP_SUMMARY"
+
+      # Scan what really runs: first prove the registry image is the one our
+      # CI signed (a swapped image fails here, see incident scenario A).
+      - name: Verify image signatures
+        run: |
+          for img in payments-api mock-acquirer; do
+            cosign verify --certificate-identity-regexp "$IDENTITY" --certificate-oidc-issuer "$ISSUER" \
+              "$REGISTRY/$img:$PUBLISHED" > /dev/null
+            echo "verified $img:$PUBLISHED"
+          done
+
+      # Unlike the PR gate, unfixed vulnerabilities are included: they can't
+      # be fixed by upgrading, but they must be known, assessed and logged.
+      - name: Scan images (Trivy)
+        id: images
+        continue-on-error: true
+        run: |
+          echo "## Images (HIGH, CRITICAL, fixed or not)" >> "$GITHUB_STEP_SUMMARY"
+          status=0
+          for img in payments-api mock-acquirer; do
+            docker run --rm "$TRIVY" image --quiet --scanners vuln --severity HIGH,CRITICAL \
+              --format json "$REGISTRY/$img:$PUBLISHED" > "trivy-$img.json"
+            jq -r --arg img "$img" '[.Results[]? | .Target as $t | .Vulnerabilities[]?
+                | "| \($img) | \(.VulnerabilityID) | \(.Severity) | \(.PkgName) \(.InstalledVersion) | \(.FixedVersion // "no fix yet") |"]
+                | if length == 0 then "| \($img) | none | | | |" else .[] end' "trivy-$img.json" >> findings.md
+            n=$(jq '[.Results[]?.Vulnerabilities[]?] | length' "trivy-$img.json")
+            [ "$n" -eq 0 ] || status=1
+          done
+          { echo "| Image | ID | Severity | Package | Fixed in |"; echo "|---|---|---|---|---|"; cat findings.md; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+      - name: Dependencies (cargo-deny, app)
+        id: deny-app
+        continue-on-error: true
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: app/Cargo.toml
+          command: check
+          command-arguments: advisories
+
+      - name: Dependencies (cargo-deny, mock-acquirer)
+        id: deny-acquirer
+        continue-on-error: true
+        uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+        with:
+          manifest-path: mock-acquirer/Cargo.toml
+          command: check
+          command-arguments: advisories
+
+      - name: Configuration (Trivy config)
+        id: config
+        continue-on-error: true
+        run: |
+          docker run --rm -v "$PWD:/repo:ro" "$TRIVY" config --severity HIGH,CRITICAL --exit-code 1 /repo
+
+      # One open issue collects the findings; a later run comments on it
+      # instead of opening another. Closing the issue is the human decision
+      # (fixed, or accepted with a reason in compliance/vuln-log.md).
+      - name: Report findings
+        if: steps.images.outcome == 'failure' || steps.deny-app.outcome == 'failure' || steps.deny-acquirer.outcome == 'failure' || steps.config.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULTS: |
+            | Check | Result |
+            |---|---|
+            | Images (Trivy) | ${{ steps.images.outcome }} |
+            | cargo-deny app | ${{ steps.deny-app.outcome }} |
+            | cargo-deny mock-acquirer | ${{ steps.deny-acquirer.outcome }} |
+            | Config (Trivy) | ${{ steps.config.outcome }} |
+        run: |
+          RUN_URL="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          {
+            echo "Weekly scan of images from commit \`$PUBLISHED\` found problems. Run: $RUN_URL"
+            echo
+            echo "$RESULTS"
+            echo
+            echo "### Image findings"
+            echo "| Image | ID | Severity | Package | Fixed in |"
+            echo "|---|---|---|---|---|"
+            cat findings.md 2>/dev/null || true
+            echo
+            echo "Next: fix (Renovate PR or manual update) or accept with a reason, owner and review date. Record either in \`compliance/vuln-log.md\`."
+          } > body.md
+          gh label create security --color B60205 --description "Security finding" --force
+          existing=$(gh issue list --label security --state open --search "Weekly security scan in:title" --json number --jq '.[0].number // empty')
+          if [ -n "$existing" ]; then
+            gh issue comment "$existing" --body-file body.md
+          else
+            gh issue create --title "Weekly security scan: findings" --label security --body-file body.md
+          fi
+          exit 1
