@@ -22,7 +22,7 @@ spec:
 
   # Pinned: PostgreSQL 18.7, CNPG's minimal image (no extras we don't use).
   # The test database uses the same version (Makefile TEST_DB_IMAGE).
-  imageName: ghcr.io/cloudnative-pg/postgresql:18.7-minimal-trixie
+  imageName: ghcr.io/cloudnative-pg/postgresql:19.0-minimal-trixie
 
   # Creates database `payments`, owned by user `payments_api`. The operator
   # generates the password and puts the full URL in Secret payments-db-app.

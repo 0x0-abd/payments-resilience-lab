@@ -13,7 +13,7 @@ ACQ_TAG   ?= $(call tag,mock-acquirer)
 # Throwaway Postgres for the API's integration tests. Same major/minor version
 # as the cluster's database (platform/local/manifests/payments-db/cluster.yaml).
 TEST_DB       := payments-test-db
-TEST_DB_IMAGE := postgres:18.7-alpine
+TEST_DB_IMAGE := postgres:19.0-alpine
 
 # Sloth turns the SLO spec into Prometheus rules. Run from its image: nothing
 # to install.

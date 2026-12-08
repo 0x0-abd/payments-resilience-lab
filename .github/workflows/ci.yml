@@ -32,7 +32,7 @@ jobs:
     # by default (app/tests/common/mod.rs), as with `make test-db` locally.
     services:
       postgres:
-        image: postgres:18.7-alpine
+        image: postgres:19.0-alpine@sha256:5486f5ec5895b1865a92723024e364ed90d09f3def5380251a0523df50608baa
         env:
           POSTGRES_PASSWORD: test
         ports:
