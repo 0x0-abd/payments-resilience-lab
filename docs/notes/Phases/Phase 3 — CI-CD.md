@@ -16,8 +16,8 @@ finished:
 - [x] App checks: `cargo fmt --check`, `clippy`, `test`, ~~`audit`~~ `cargo-deny` ([[CI-CD toolchain]])
 - [x] Image: distroless, tagged with commit SHA (never `latest`)
 - [x] Image security: Trivy (fail on HIGH/CRITICAL), Syft SBOM, cosign signature (keyless; see [[Image signing and supply chain]])
-- [ ] Terraform: `fmt -check`, `validate`, `tflint`, Checkov/Trivy config, `terraform test`
-- [ ] E2E: k3d in the runner, apply Layer 1, smoke tests, tear down
+- [x] Terraform: `fmt -check`, `validate`, `tflint`, ~~Checkov~~/Trivy config, `terraform test`
+- [x] E2E: k3d in the runner, apply Layer 1, smoke tests (`scripts/e2e.sh`), tear down (the runner is thrown away)
 - [ ] Renovate (crates, base images, Helm charts, Terraform providers)
 - [ ] Weekly scheduled Trivy scan → `compliance/vuln-log.md`
 
