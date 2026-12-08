@@ -13,9 +13,9 @@ finished:
 
 ## Tasks
 
-- [ ] App checks: `cargo fmt --check`, `clippy`, `test`, `audit`
-- [ ] Image: distroless, tagged with commit SHA (never `latest`)
-- [ ] Image security: Trivy (fail on HIGH/CRITICAL), Syft SBOM, cosign signature
+- [x] App checks: `cargo fmt --check`, `clippy`, `test`, ~~`audit`~~ `cargo-deny` ([[CI-CD toolchain]])
+- [x] Image: distroless, tagged with commit SHA (never `latest`)
+- [x] Image security: Trivy (fail on HIGH/CRITICAL), Syft SBOM, cosign signature (keyless; see [[Image signing and supply chain]])
 - [ ] Terraform: `fmt -check`, `validate`, `tflint`, Checkov/Trivy config, `terraform test`
 - [ ] E2E: k3d in the runner, apply Layer 1, smoke tests, tear down
 - [ ] Renovate (crates, base images, Helm charts, Terraform providers)
