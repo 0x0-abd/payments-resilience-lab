@@ -4,7 +4,7 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 
 > **Status:** the AWS layer is designed and validated, not deployed. The working system runs on k3d (local Kubernetes).
 >
-> Work in progress: Phase 3 of 7 done (Postgres, observability, a tested SLO, and a CI/CD pipeline that scans, tests on a real cluster and signs every image). See [Roadmap](#roadmap).
+> Work in progress: Phase 4 of 7 done (Postgres, observability, a tested SLO, a CI/CD pipeline that scans, tests on a real cluster and signs every image, and security controls: card numbers encrypted by Vault, internal TLS, default-deny networking, admission policy). See [Roadmap](#roadmap).
 
 ## What's in the repo
 
@@ -16,6 +16,7 @@ A small payments API, run on local Kubernetes and wrapped in the operational con
 | `load/` | k6 test that checks the SLO reacts to an acquirer outage and recovers |
 | `infra/aws/` | AWS production design in Terraform, validated without an AWS account |
 | `.github/workflows/` | CI: tests, image scanning, signing, Terraform checks |
+| `scripts/` | End-to-end checks, Vault initialisation and configuration |
 | `compliance/` | Control matrix, DR drill report, postmortems, runbooks |
 | `docs/notes/` | Design notes, decisions and phase notes |
 
@@ -26,13 +27,19 @@ Requirements: Docker, k3d, kubectl, Terraform, Rust, k6. Development happens on 
 ### On a local Kubernetes cluster
 
 ```bash
-make cluster     # k3d cluster "payments": 1 server + 1 agent node
-make platform    # Terraform: namespaces, PostgreSQL operator, Prometheus/Grafana/Loki/Alloy
-make deploy      # PostgreSQL (CloudNativePG), then the API: build, import into the nodes, apply
+make cluster       # k3d cluster "payments": 1 server + 1 agent node (Secrets encrypted at rest)
+make platform      # Terraform: namespaces, PostgreSQL operator, Prometheus/Grafana/Loki/Alloy,
+                   # cert-manager + internal CA, Vault, Kyverno
+make vault-init    # once: initialise Vault (keys → .secrets/, gitignored) and unseal it;
+                   # again after every restart (Vault starts sealed)
+make vault-config  # transit key, policies and Kubernetes login (Terraform, platform/local/vault)
 make acquirer-deploy   # the mock acquirer
+make deploy        # NetworkPolicies, PostgreSQL (CloudNativePG), then the API
+make e2e           # end-to-end checks through the ingress
 
-curl -k https://payments.localhost/healthz/live
-curl -k -X POST https://payments.localhost/v1/payments \
+make ca            # our internal CA certificate → .secrets/internal-ca.crt
+curl --cacert .secrets/internal-ca.crt https://payments.localhost/healthz/live
+curl --cacert .secrets/internal-ca.crt -X POST https://payments.localhost/v1/payments \
   -H 'Content-Type: application/json' \
   -H 'Idempotency-Key: demo-1' \
   -d '{"amount_minor": 1999, "currency": "EUR", "card_number": "4111111111111111"}'
@@ -45,31 +52,15 @@ make load-slo    # k6, ~35 min: healthy → acquirer outage → recovery; checks
 make destroy     # delete the cluster
 ```
 
-`-k` accepts Traefik's self-signed default certificate (cert-manager with an internal CA comes in Phase 4). `make help` lists all targets.
+The certificate is issued by our own CA (cert-manager), so curl verifies it: no `-k`. `make help` lists all targets.
 
 ### Without a cluster
 
-The API needs PostgreSQL and the acquirer. In three terminals:
-
 ```bash
-# 1. a throwaway Postgres on 127.0.0.1:55432
-make test-db
-
-# 2. the mock acquirer on 127.0.0.1:8180 (fault panel on 8181)
-cd mock-acquirer && LISTEN_ADDR=127.0.0.1:8180 ADMIN_ADDR=127.0.0.1:8181 cargo run
-
-# 3. the API on :8080; the database URL is read from a file, never an env var
-echo 'postgres://postgres:test@127.0.0.1:55432/postgres' > /tmp/payments-db-url
-cd app && DATABASE_URL_FILE=/tmp/payments-db-url DATABASE_SSL_MODE=disable cargo run
-
-curl localhost:8080/healthz/ready
-curl -X POST localhost:8080/v1/payments \
-  -H 'Content-Type: application/json' \
-  -H 'Idempotency-Key: demo-1' \
-  -d '{"amount_minor": 1999, "currency": "EUR", "card_number": "4111111111111111"}'
+make test        # fmt, clippy and all tests; starts a throwaway Postgres itself
 ```
 
-`make test` runs all tests; it starts the test database itself.
+The tests replace Vault and the acquirer with small fakes, so they need only Docker. Running the API itself needs Vault (it never stores a card number unencrypted), so use the cluster for that.
 
 Only test card numbers are ever used. The API never logs a full card number, and a test checks this.
 
@@ -91,7 +82,7 @@ cosign verify \
 - [x] **Phase 1:** service and cluster: Rust API, container image, k3d, plain YAML deploy
 - [x] **Phase 2:** Terraform + Helm, PostgreSQL (CloudNativePG), Prometheus/Grafana/Loki, first SLO (evidence: [`compliance/evidence/phase-2/`](compliance/evidence/phase-2/slo-k6-run.md))
 - [x] **Phase 3:** CI/CD: tests, cargo-deny, Trivy, SBOM, keyless image signing, Terraform checks, e2e on k3d, Renovate, weekly scan (evidence: [`compliance/evidence/phase-3/`](compliance/evidence/phase-3/vulnerable-crate-pr.md), [`compliance/vuln-log.md`](compliance/vuln-log.md))
-- [ ] **Phase 4:** security controls: Vault transit encryption, TLS, default-deny NetworkPolicies, Kyverno
+- [x] **Phase 4:** security controls: card numbers encrypted with Vault transit (the API can't decrypt), cert-manager TLS, default-deny NetworkPolicies, Kyverno, Secrets encrypted at rest (evidence: [`compliance/evidence/phase-4/`](compliance/evidence/phase-4/))
 - [ ] **Phase 5:** resilience and evidence: Velero + Object Lock backups, DR drill, postmortem, control matrix
 - [ ] **Phase 6:** payment correctness and scale: pending payments + reconciliation, autoscaling
 - [ ] **Phase 7:** AWS design: Terraform modules, `terraform test`, mocked plan in CI

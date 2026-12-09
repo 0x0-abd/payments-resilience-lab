@@ -1,0 +1,3 @@
+# Violations are refused (Deny) in these namespaces, and only reported
+# (Audit → PolicyReport) everywhere else. Set by Terraform (admission.tf).
+enforceNamespaces: [payments, acquirer, vault]

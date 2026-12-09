@@ -14,11 +14,13 @@ set -euo pipefail
 API=${API_URL:-https://payments.localhost}
 TEST_PAN=4111111111111111
 RUN=e2e-$(date +%s)-$RANDOM            # unique idempotency keys per run
-TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-# Prometheus and Vault through the Kubernetes API server's service proxy: no
-# port-forward. (`https:` = the service speaks TLS.)
+# A tiny image for the network and admission tests (pinned: Kyverno insists).
+PROBE_IMAGE=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+TMP=$(mktemp -d)
+trap 'rm -rf "$TMP"; kubectl -n payments delete pod e2e-intruder --ignore-not-found --wait=false >/dev/null 2>&1' EXIT
+# Prometheus through the Kubernetes API server's service proxy: no
+# port-forward. (Not Vault: default-deny lets only the API reach it.)
 PROM=/api/v1/namespaces/observability/services/kube-prometheus-stack-prometheus:9090/proxy/api/v1
-VAULT=/api/v1/namespaces/vault/services/https:vault:8200/proxy/v1
 # Our internal CA (public certificate), to verify the ingress certificate.
 CA=$TMP/ca.crt
 kubectl -n payments get configmap internal-ca -o jsonpath='{.data.ca\.crt}' > "$CA"
@@ -133,12 +135,47 @@ if [ -n "$ciphertext" ] && grep -q "permission denied" <<<"$decrypt"; then pass 
 else fail "  decrypt not tested or not denied: ${decrypt:-no ciphertext}"; fi
 
 echo "== Security platform"
-health=$(kubectl get --raw "$VAULT/sys/health" 2>/dev/null || true)
+health=$(kubectl -n vault exec vault-0 -c vault -- vault status -format=json 2>/dev/null || true)
 check "Vault initialised and unsealed" "$(jq -r '"\(.initialized) \(.sealed)"' <<<"$health" 2>/dev/null)" "true false"
 # Only on k3d (the server node is a container): k3s's own status command.
 if enc=$(docker exec k3d-payments-server-0 k3s secrets-encrypt status 2>/dev/null); then
   check "Kubernetes Secrets encrypted at rest" "$(grep -m1 '^Encryption Status:' <<<"$enc" | sed 's/.*: *//')" Enabled
 fi
+
+echo "== Network isolation (default deny)"
+# A pod in `payments` that no allow rule mentions: it must reach nothing.
+# (The Phase 4 done-when check.) DNS is allowed for every pod, so a working
+# lookup first proves the pod's network works: the refusals are the policies.
+# Restricted securityContext and resources: Pod Security and Kyverno apply.
+pod_spec() { # pod_spec IMAGE RESOURCES → JSON for `kubectl run --overrides`
+  printf '{"spec":{"containers":[{"name":"probe","image":"%s","command":["sleep","300"],"resources":%s,
+    "securityContext":{"runAsNonRoot":true,"runAsUser":65532,"allowPrivilegeEscalation":false,
+    "capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}}]}}' "$1" "$2"
+}
+LIMITS='{"requests":{"cpu":"10m","memory":"16Mi"},"limits":{"memory":"32Mi"}}'
+kubectl -n payments run e2e-intruder --image="$PROBE_IMAGE" --restart=Never \
+  --labels=app.kubernetes.io/name=e2e-intruder --overrides="$(pod_spec "$PROBE_IMAGE" "$LIMITS")" >/dev/null
+kubectl -n payments wait pod/e2e-intruder --for=condition=Ready --timeout=90s >/dev/null || true
+intruder() { kubectl -n payments exec e2e-intruder -- "$@" </dev/null >/dev/null 2>&1; }
+if intruder nslookup payments-db-rw.payments.svc.cluster.local; then pass "unlisted pod is running and can resolve names (DNS allowed)"
+else fail "unlisted pod not running or DNS blocked: the checks below would prove nothing"; fi
+for target in "payments-db-rw.payments:5432 database" "vault.vault:8200 Vault" \
+              "payments-api.payments:8080 API" "mock-acquirer.acquirer:8080 acquirer"; do
+  read -r addr name <<<"$target"
+  if intruder nc -w 3 "${addr%:*}" "${addr#*:}"; then fail "  unlisted pod reached the $name ($addr)"
+  else pass "  unlisted pod can't reach the $name ($addr)"; fi
+done
+kubectl -n payments delete pod e2e-intruder --wait=false >/dev/null
+
+echo "== Admission policy (Kyverno)"
+# Server-side dry run: the API server runs every admission check, stores nothing.
+admit() { # admit IMAGE RESOURCES → Kubernetes' answer
+  kubectl -n payments run e2e-admission --image="$1" --dry-run=server \
+    --overrides="$(pod_spec "$1" "$2")" 2>&1 || true
+}
+case "$(admit "$PROBE_IMAGE" "$LIMITS")" in *created*) pass "a compliant pod is accepted in payments" ;; *) fail "compliant pod refused: $(admit "$PROBE_IMAGE" "$LIMITS")" ;; esac
+case "$(admit busybox:latest "$LIMITS")" in *require-pinned-images-enforce*) pass "  an image with :latest is refused" ;; *) fail "  :latest was not refused" ;; esac
+case "$(admit "$PROBE_IMAGE" '{}')" in *require-resources-enforce*) pass "  a pod without requests and limits is refused" ;; *) fail "  missing limits were not refused" ;; esac
 
 echo "== Monitoring"
 # promq QUERY → the first result's value, or empty. URL-encoded by jq.

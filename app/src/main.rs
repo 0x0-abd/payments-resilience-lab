@@ -62,6 +62,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let repo = PgRepo::connect(
         database_url.trim(), // Secret files often end with a newline
         config.database_ssl_mode,
+        config.database_ssl_root_cert.as_deref(),
         config.db_max_connections,
     )
     .await?;

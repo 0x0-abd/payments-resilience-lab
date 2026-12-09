@@ -106,3 +106,27 @@ run "security_components_are_restricted_and_pinned" {
     error_message = "trust-manager's targetNamespaces must match the trust bundle's namespaces."
   }
 }
+
+run "admission_policy_covers_our_namespaces" {
+  command = plan
+
+  assert {
+    condition     = kubernetes_namespace_v1.kyverno.metadata[0].labels["pod-security.kubernetes.io/enforce"] == "restricted"
+    error_message = "The kyverno namespace must enforce Pod Security \"restricted\"."
+  }
+
+  assert {
+    condition     = can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", helm_release.kyverno.version))
+    error_message = "The Kyverno chart must be pinned to an exact version."
+  }
+
+  # Every namespace we run workloads in must be in Enforce mode: adding a new
+  # app namespace without it fails here.
+  assert {
+    condition = alltrue([
+      for ns in concat(keys(local.app_namespaces), [kubernetes_namespace_v1.vault.metadata[0].name]) :
+      contains(yamldecode(helm_release.admission_policies.values[0]).enforceNamespaces, ns)
+    ])
+    error_message = "Kyverno must enforce in every app namespace and in vault."
+  }
+}

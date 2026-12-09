@@ -283,6 +283,8 @@ jobs:
         run: |
           kubectl get pods -A -o wide
           kubectl get certificates,certificaterequests -A || true
+          kubectl get networkpolicies -A || true
+          kubectl get validatingpolicies,policyreports -A || true
           kubectl -n vault logs vault-0 --tail=30 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -50
           kubectl -n payments logs -l app.kubernetes.io/name=payments-api --tail=50 --prefix || true

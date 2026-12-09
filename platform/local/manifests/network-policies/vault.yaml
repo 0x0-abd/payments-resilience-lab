@@ -1,0 +1,48 @@
+# Network rules for namespace `vault`. Only the payments API may reach Vault.
+#
+# Not network traffic, so not affected: `kubectl exec` (vault-init),
+# `kubectl port-forward` (vault-config) and the kubelet's health probes.
+# Mapped to PCI-DSS Req 1 and Req 3.6 (key management: access to keys).
+
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: vault
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: vault
+  namespace: vault
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: vault}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: payments}
+          podSelector:
+            matchLabels: {app.kubernetes.io/name: payments-api}
+      ports:
+        - {protocol: TCP, port: 8200}
+  egress:
+    # DNS, to find the Kubernetes API by name.
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    # Kubernetes API: Vault asks it whether a login token is genuine
+    # (TokenReview). Address filled in by `make apply`.
+    - to:
+        - ipBlock: {cidr: __APISERVER_IP__/32}
+      ports:
+        - {protocol: TCP, port: __APISERVER_PORT__}

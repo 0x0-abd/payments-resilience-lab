@@ -1,0 +1,8 @@
+apiVersion: v2
+name: admission-policies
+description: >-
+  Our Kyverno policies: pinned images, resource requests and limits. Each rule
+  is installed twice: Enforce (Deny) in our namespaces, Audit everywhere else.
+  Installed by Terraform after Kyverno (admission.tf).
+type: application
+version: 0.1.0

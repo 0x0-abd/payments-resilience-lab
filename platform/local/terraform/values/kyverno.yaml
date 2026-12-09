@@ -1,0 +1,24 @@
+# Kyverno: only the parts we use.
+#   admission controller → checks objects as they're created (Enforce/Audit)
+#   reports controller   → re-checks existing objects in the background and
+#                          writes PolicyReports (what Audit mode shows)
+# Not needed: the background controller (generate/mutate policies) and the
+# cleanup controller (cleanup policies). Fewer pods, less memory.
+admissionController:
+  replicas: 1          # lab: one pod. Production: 3, since it's in every pod's path.
+backgroundController:
+  enabled: false
+cleanupController:
+  enabled: false
+reportsController:
+  enabled: true
+
+config:
+  webhooks:
+    # Never check Kubernetes' own system pods: a broken policy must not stop
+    # CoreDNS or Traefik from starting.
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno]

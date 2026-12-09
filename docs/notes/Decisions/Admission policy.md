@@ -61,3 +61,10 @@ Maps to **PCI-DSS Req 2** (secure configuration standards) and Req 6 (only appro
 
 - "PSA `restricted` covers the pod-security baseline natively. I used Kyverno only for organisation rules PSA can't express, and kept the two from overlapping."
 - "Admission control is the last line of defence: CI scanning can be bypassed by someone with `kubectl` access, admission control can't."
+
+## Update 2026-12-08 (Phase 4): what changed when building it
+
+- **Kyverno's YAML policies (`ClusterPolicy`) are deprecated since Kyverno 1.20.** Their replacement, `ValidatingPolicy`, uses CEL, like Kubernetes' built-in ValidatingAdmissionPolicy. So "YAML is easier than CEL" no longer separates the two options. Kyverno is still worth it for: **PolicyReports** (background scans of what already runs), checking Deployments/Jobs at `kubectl apply` time (autogen), and Audit and Enforce copies of one rule.
+- **Straight to Enforce in `payments`, `acquirer`, `vault`:** every pod there was checked against the rules first (server-side dry runs and a scratch cluster with the database bootstrap); nothing needed fixing. **Audit** everywhere else, where the PolicyReports show real findings in third-party pods (e.g. k3s's Traefik has no memory limit).
+- **Memory limit required, CPU limit not:** over its memory limit a container is killed instead of starving the node; over a CPU limit it's only slowed down.
+- **Fail closed where it matters:** if Kyverno doesn't answer, new pods are refused in the Enforce namespaces (`failurePolicy: Fail`) and allowed elsewhere (`Ignore`). `kube-system` and `kyverno` itself are never checked, so a broken policy can't stop the cluster's own pods.

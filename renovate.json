@@ -78,6 +78,15 @@
     },
     {
       "customType": "regex",
+      "description": "Images in shell scripts, e.g. PROBE_IMAGE in scripts/e2e.sh.",
+      "managerFilePatterns": ["/^scripts/[^/]+\\.sh$/"],
+      "matchStrings": [
+        "[A-Z_]+_IMAGE=(?<depName>[a-z0-9][a-z0-9./_-]*):(?<currentValue>[^@\\s]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
       "description": "The k3s node image in the k3d config.",
       "managerFilePatterns": ["/^platform/local/k3d-config\\.yaml$/"],
       "matchStrings": [

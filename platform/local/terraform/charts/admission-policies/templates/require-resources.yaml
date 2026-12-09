@@ -1,0 +1,21 @@
+{{- range $mode := list "enforce" "audit" }}
+---
+# Every container must say what it needs (CPU and memory requests: the
+# scheduler reserves them) and cap its memory (limit: above it, the container
+# is killed instead of starving its neighbours on the node). A CPU limit is
+# not required: going over it only slows the container down.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-resources-{{ $mode }}
+spec:
+  {{- include "mode.spec" (dict "mode" $mode "namespaces" $.Values.enforceNamespaces) | nindent 2 }}
+  validations:
+    - expression: >-
+        variables.containers.all(c,
+          has(c.resources) &&
+          has(c.resources.requests) && 'cpu' in c.resources.requests && 'memory' in c.resources.requests &&
+          has(c.resources.limits) && 'memory' in c.resources.limits)
+      message: >-
+        Every container needs CPU and memory requests and a memory limit.
+{{- end }}

@@ -28,7 +28,7 @@ TF        := terraform -chdir=platform/local/terraform
 .PHONY: help test build run cluster stop start destroy platform platform-plan platform-test \
         import deploy undeploy acquirer-build acquirer-deploy acquirer-undeploy acquirer-forward \
         test-db test-db-stop db-delete grafana prometheus slo slo-check load-slo deny \
-        apply acquirer-apply e2e vault-init vault-config ca
+        apply acquirer-apply e2e vault-init vault-config ca netpol
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-17s %s\n", $$1, $$2}'
@@ -124,7 +124,7 @@ deploy: import apply ## Build, import and deploy the database and the API (run `
 # The database comes first: the API runs its migrations at startup and exits
 # if Postgres isn't there. `wait` blocks until the operator reports it Ready.
 # `apply` alone uses an image already in the cluster (CI imports the scanned one).
-apply: ## Apply the database and API manifests for payments-api:$(TAG), no build
+apply: netpol ## Apply the database and API manifests for payments-api:$(TAG), no build
 	kubectl apply -f $(MANIFESTS)/payments-db/cluster.yaml -f $(MANIFESTS)/payments-db/podmonitor.yaml
 	kubectl -n payments wait cluster/payments-db --for=condition=Ready --timeout=300s
 	kubectl apply -f $(MANIFESTS)/payments-api/serviceaccount.yaml
@@ -136,6 +136,21 @@ apply: ## Apply the database and API manifests for payments-api:$(TAG), no build
 	  --from-file=$(MANIFESTS)/payments-api/dashboard-slo.json --dry-run=client -o yaml \
 	  | kubectl label --local -f - grafana_dashboard=1 -o yaml | kubectl apply -f -
 	kubectl -n payments rollout status deployment/payments-api --timeout=120s
+
+# NetworkPolicies: default deny in payments, vault and acquirer, plus the
+# allowed connections. The Kubernetes API server isn't a pod, so the rules
+# name it by address: read here from the cluster (one server node) and
+# filled into the placeholders. Runs before the database is applied, so it
+# starts under the same rules it will always run with.
+netpol: ## Apply the NetworkPolicies (default deny + allowed connections)
+	@ip=$$(kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes \
+	  -o jsonpath='{.items[0].endpoints[0].addresses[0]}'); \
+	port=$$(kubectl get endpointslice -n default -l kubernetes.io/service-name=kubernetes \
+	  -o jsonpath='{.items[0].ports[0].port}'); \
+	echo "Kubernetes API server: $$ip:$$port"; \
+	for f in $(MANIFESTS)/network-policies/*.yaml; do \
+	  sed -e "s|__APISERVER_IP__|$$ip|" -e "s|__APISERVER_PORT__|$$port|" "$$f" | kubectl apply -f - || exit 1; \
+	done
 
 undeploy: ## Remove the API's objects; the database stays (see db-delete)
 	kubectl -n payments delete deployment,service,ingress,servicemonitor,prometheusrule payments-api --ignore-not-found

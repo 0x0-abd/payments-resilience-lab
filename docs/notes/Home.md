@@ -10,8 +10,8 @@ Small payments API on k3d, wrapped in the controls a regulated EU fintech expect
 
 - [x] [[Phase 1 — Service and cluster]]
 - [x] [[Phase 2 — Terraform and observability]]
-- [ ] [[Phase 3 — CI-CD]]
-- [ ] [[Phase 4 — Security controls]]
+- [x] [[Phase 3 — CI-CD]]
+- [x] [[Phase 4 — Security controls]]
 - [ ] [[Phase 5 — Resilience and evidence]]
 - [ ] [[Phase 6 — Payment correctness and scale]]
 - [ ] [[Phase 7 — AWS design]]
