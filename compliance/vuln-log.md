@@ -10,10 +10,13 @@ Every known vulnerability found in our code, dependencies or images, and what wa
 |---|---|---|---|---|---|---|---|---|
 | RUSTSEC-2026-0649 | `serde_json` 1.0.154 (both crates) | not rated; JSON validation skipped for `RawValue` from a map | 2026-12-06 | 2026-12-07 | cargo-deny, first run | 2026-12-07 | ≤ 1 day | Updated to 1.0.157 (`cargo update -p serde_json`). We don't use `RawValue`; patched anyway. |
 | RUSTSEC-2026-0650 | `serde_json` 1.0.154 (both crates) | denial of service; stack overflow when parsing untrusted input | 2026-12-06 | 2026-12-07 | cargo-deny, first run | 2026-12-07 | ≤ 1 day | Updated to 1.0.157. Relevant: the API parses untrusted JSON request bodies. |
+| CVE-2026-136270 | `libc6` 2.41-12+deb13u5 in the base image `gcr.io/distroless/cc-debian13:nonroot` (both images) | HIGH; glibc passes `OUTPUT_CHARSET` to setuid programs: local privilege escalation | 2026-12-08 | 2026-12-09 | Trivy, CI image scan on `develop` (merge of #15) | open | | **Accepted until 2026-12-15** (see below). Fixed in Debian (2.41-12+deb13u6, DSA-6693-1) but the newest distroless image still ships deb13u5. Fix = rebuild once distroless publishes the update (the Dockerfiles follow the `nonroot` tag, so any CI run picks it up), then remove the `.trivyignore` line. |
 
 ## Accepted risks
 
-None.
+| ID | Why accepted | Compensating controls | Owner | Review by |
+|---|---|---|---|---|
+| CVE-2026-136270 (libc6, base image) | No fixed base image exists yet: Debian fixed it, distroless hasn't rebuilt. Not exploitable in our containers: it needs a setuid program, and the image has none (checked: 0 setuid files). | Pods run non-root with `allowPrivilegeEscalation: false` (setuid couldn't raise privileges anyway), read-only root filesystem, no shell; enforced by Pod Security `restricted`. | builder | **2026-12-15**: the `.trivyignore` entry expires that day and CI fails again. Then: rebuild if distroless has the fix; otherwise decide (extend with reason, or build the runtime image from `debian:trixie-slim` with security updates). |
 
 ## Demonstrations (not real findings)
 
