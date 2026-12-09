@@ -17,6 +17,12 @@ image: rancher/k3s:v1.37.3-k3s1
 servers: 1
 agents: 1
 
+# Join our own Docker network (`make network`) instead of a new one. The
+# backup store (`make backup-store`) sits on it too, outside the cluster;
+# k3d doesn't delete a network it didn't create, so `make destroy` leaves
+# the network and the backups alone.
+network: payments-lab
+
 ports:
   # k3d puts a load balancer container (nginx) in front of the nodes.
   # Host 127.0.0.1:443 → load balancer :443 → Traefik ingress inside the cluster.

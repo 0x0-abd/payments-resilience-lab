@@ -1,0 +1,89 @@
+# Velero backs up Kubernetes objects (Deployments, Secrets, ConfigMaps,
+# certificates...) to the `velero` bucket on SeaweedFS (Object Lock). It does
+# NOT copy volumes: the database has its own continuous backups (CloudNativePG
+# + Barman Cloud), so no node-agent DaemonSet (which needs host access).
+# Where it stores (backupStorageLocation): backup.tf.
+# Design: docs/notes/Decisions/Backup and DR design.md
+image:
+  repository: docker.io/velero/velero
+  tag: v1.18.2@sha256:37396519f399536e5f01427d723565ae69294ec3fb5625cf1c87c09eaa9de16b
+
+# The S3 plugin: copied into Velero's pod at start. Plugin 1.14 pairs with
+# Velero 1.18.
+initContainers:
+  - name: velero-plugin-for-aws
+    image: docker.io/velero/velero-plugin-for-aws:v1.14.5@sha256:10e721576fcdad8b3cf2824015f8bab859d86282bb70f4492be80bec00ff5d84
+    volumeMounts:
+      - mountPath: /target
+        name: plugins
+    resources:
+      requests: {cpu: 10m, memory: 32Mi}
+      limits: {memory: 64Mi}
+    securityContext: &restricted
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities:
+        drop: ["ALL"]
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext: *restricted
+
+resources:
+  requests: {cpu: 50m, memory: 128Mi}
+  limits: {memory: 256Mi}
+
+# CRDs come with the chart (crds/), so no extra job running kubectl.
+upgradeCRDs: false
+
+# Objects only: no volume snapshots, no file-system backups.
+snapshotsEnabled: false
+deployNodeAgent: false
+
+credentials:
+  # Secret velero-s3 (key `cloud`), written by Terraform (backup.tf): the
+  # `velero` identity can only use the `velero` bucket.
+  useSecret: true
+  existingSecret: velero-s3
+
+configuration:
+  # Backups expire after 14 days. The bucket locks every object for 7 days,
+  # so expiry never tries to delete a still-locked object.
+  defaultBackupTTL: 336h
+
+# Every night at 01:00: our namespaces' objects. (The database's data is in
+# the `postgres` bucket; Vault's in `vault`, via make vault-snapshot.)
+schedules:
+  nightly:
+    schedule: "0 1 * * *"
+    template:
+      includedNamespaces: [payments, acquirer, vault]
+      snapshotVolumes: false
+      ttl: 336h
+
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+  # A backup nobody notices failing is no backup.
+  prometheusRule:
+    enabled: true
+    spec:
+      - alert: VeleroBackupFailed
+        expr: increase(velero_backup_failure_total[1h]) > 0 or increase(velero_backup_partial_failure_total[1h]) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: "A Velero backup failed (schedule {{ $labels.schedule }})"
+          description: "Check: kubectl -n velero get backups.velero.io --sort-by=.metadata.creationTimestamp"
+      - alert: VeleroNightlyBackupMissing
+        # 25 h: one nightly run plus an hour of slack.
+        expr: time() - velero_backup_last_successful_timestamp{schedule="velero-nightly"} > 90000
+        labels: {severity: warning}
+        annotations:
+          summary: "No successful nightly Velero backup for over 25 hours"
+          description: "Recovery would lose more than a day of Kubernetes object changes."

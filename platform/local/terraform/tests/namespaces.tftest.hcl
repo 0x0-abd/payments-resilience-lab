@@ -4,6 +4,11 @@
 mock_provider "kubernetes" {}
 mock_provider "helm" {}
 
+# Fake S3 keys (the real ones come from `make backup-store`, gitignored).
+variables {
+  backup_store_keys_file = "tests/fixtures/backup-keys.json"
+}
+
 run "app_namespaces_enforce_restricted_pod_security" {
   command = plan
 
@@ -128,5 +133,41 @@ run "admission_policy_covers_our_namespaces" {
       contains(yamldecode(helm_release.admission_policies.values[0]).enforceNamespaces, ns)
     ])
     error_message = "Kyverno must enforce in every app namespace and in vault."
+  }
+}
+
+run "backups_are_restricted_pinned_and_objects_only" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for ns in [kubernetes_namespace_v1.velero, kubernetes_namespace_v1.backup_store] :
+      ns.metadata[0].labels["pod-security.kubernetes.io/enforce"] == "restricted"
+    ])
+    error_message = "The velero and backup-store namespaces must enforce Pod Security \"restricted\"."
+  }
+
+  assert {
+    condition = alltrue([
+      for r in [helm_release.velero, helm_release.barman_cloud] :
+      can(regex("^[0-9]+\\.[0-9]+\\.[0-9]+$", r.version))
+    ])
+    error_message = "The Velero and Barman Cloud charts must be pinned to an exact version."
+  }
+
+  # No node-agent: it is a privileged DaemonSet with host access.
+  assert {
+    condition     = yamldecode(helm_release.velero.values[0]).deployNodeAgent == false
+    error_message = "Velero must not deploy its node-agent (host access); the database backs itself up."
+  }
+
+  assert {
+    condition     = yamldecode(helm_release.velero.values[1]).configuration.backupStorageLocation[0].config.s3Url == "http://s3.backup-store.svc:8333"
+    error_message = "Velero must store backups in the backup store outside the cluster."
+  }
+
+  assert {
+    condition     = tolist(kubernetes_endpoint_slice_v1.backup_store.endpoint[0].addresses) == tolist(["172.29.0.250"])
+    error_message = "s3.backup-store.svc must point at the SeaweedFS container (scripts/backup-store.sh)."
   }
 }

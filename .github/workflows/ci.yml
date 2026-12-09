@@ -245,8 +245,10 @@ jobs:
           sudo install k3d kubectl /usr/local/bin/
           rm k3d kubectl
 
-      - name: Create cluster
-        run: make cluster
+      # The cluster's Docker network, and the backup store (SeaweedFS with
+      # Object Lock) outside the cluster: Terraform reads its S3 keys.
+      - name: Create cluster and backup store
+        run: make cluster backup-store
 
       # `make platform` asks before applying; CI approves (fresh cluster, fresh state).
       - name: Platform (Terraform)
@@ -288,6 +290,9 @@ jobs:
           kubectl get certificates,certificaterequests -A || true
           kubectl get networkpolicies -A || true
           kubectl get validatingpolicies,policyreports -A || true
+          kubectl get backups.velero.io,backupstoragelocations.velero.io -A || true
+          kubectl get backups.postgresql.cnpg.io,objectstores.barmancloud.cnpg.io -A || true
+          docker logs --tail=30 payments-backup-store || true
           kubectl -n vault logs vault-0 --tail=30 || true
           kubectl get events -A --sort-by=.lastTimestamp | tail -50
           kubectl -n payments logs -l app.kubernetes.io/name=payments-api --tail=50 --prefix || true

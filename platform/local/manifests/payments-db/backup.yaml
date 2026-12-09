@@ -1,0 +1,68 @@
+# Continuous backups of payments-db, by CloudNativePG's Barman Cloud plugin
+# (installed by Terraform, backup.tf), into the `postgres` bucket on the
+# backup store (SeaweedFS outside the cluster, Object Lock 7 days).
+#
+#   WAL archiving   every change, as each 16 MB WAL file fills, and at least
+#                   every 5 minutes (CloudNativePG's archive_timeout) even
+#                   when quiet: RPO ≈ 5 min at worst
+#   base backup     a full copy every night (and once right away):
+#                   scheduled-backup.yaml, applied once the database is up
+#   recovery        base backup + replay of WAL up to any point in time
+#
+# Folder per database: s3://postgres/<serverName>/ where serverName is set in
+# cluster.yaml by `make apply` (payments-db-<creation time>). Barman refuses
+# to archive into a folder already holding another database's WAL, so a new
+# database (after `make destroy`, or a restore) starts its own.
+# Design: docs/notes/Decisions/Backup and DR design.md
+# Mapped to DORA Art. 12 and PCI-DSS Req 12.10.1.
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: payments-db
+  namespace: payments
+spec:
+  # Base backups older than 14 days, and the WAL only they need, are deleted.
+  # (Objects are locked for 7 days, so this never meets a locked one.)
+  retentionPolicy: "14d"
+  configuration:
+    destinationPath: s3://postgres/
+    endpointURL: http://s3.backup-store.svc:8333
+    # Secret written by Terraform: the `postgres` identity, this bucket only.
+    s3Credentials:
+      accessKeyId: {name: postgres-s3, key: ACCESS_KEY_ID}
+      secretAccessKey: {name: postgres-s3, key: ACCESS_SECRET_KEY}
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  # The sidecar the plugin adds to every Postgres pod (Kyverno: limits).
+  instanceSidecarConfiguration:
+    resources:
+      requests: {cpu: 10m, memory: 64Mi}
+      limits: {memory: 256Mi}
+---
+# Backups nobody notices failing are no backups.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: payments-db-backup
+  namespace: payments
+spec:
+  groups:
+    - name: payments-db-backup
+      rules:
+        - alert: PostgresWALArchivingFailing
+          expr: cnpg_pg_stat_archiver_last_failed_time{namespace="payments"} > cnpg_pg_stat_archiver_last_archived_time{namespace="payments"}
+          for: 10m
+          labels: {severity: critical}
+          annotations:
+            summary: "payments-db can't archive WAL to the backup store"
+            description: "Changes since the last archived WAL file can't be recovered (RPO grows). Check: kubectl -n payments get cluster payments-db -o jsonpath='{.status.conditions}'"
+        - alert: PostgresWALArchivingStale
+          # A WAL file is archived at least every 5 minutes; 15 is clearly stuck.
+          expr: cnpg_pg_stat_archiver_seconds_since_last_archival{namespace="payments"} > 900
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: "payments-db hasn't archived WAL for 15 minutes"
+            description: "Point-in-time recovery would lose everything since the last archived file."

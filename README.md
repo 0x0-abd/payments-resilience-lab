@@ -27,14 +27,17 @@ Requirements: Docker, k3d, kubectl, Terraform, Rust, k6. Development happens on 
 ### On a local Kubernetes cluster
 
 ```bash
-make cluster       # k3d cluster "payments": 1 server + 1 agent node (Secrets encrypted at rest)
-make platform      # Terraform: namespaces, PostgreSQL operator, Prometheus/Grafana/Loki/Alloy,
-                   # cert-manager + internal CA, Vault, Kyverno
+make cluster       # k3d cluster "payments": 1 server + 1 agent node (Secrets encrypted at rest),
+                   # on Docker network payments-lab
+make platform      # backup store first (SeaweedFS outside the cluster, Object Lock buckets, keys →
+                   # .secrets/backup-store/), then Terraform: namespaces, PostgreSQL operator,
+                   # Prometheus/Grafana/Loki/Alloy, cert-manager + internal CA, Vault, Kyverno, Velero
 make vault-init    # once: initialise Vault (keys → .secrets/, gitignored) and unseal it;
                    # again after every restart (Vault starts sealed)
 make vault-config  # transit key, policies and Kubernetes login (Terraform, platform/local/vault)
 make acquirer-deploy   # the mock acquirer
-make deploy        # NetworkPolicies, PostgreSQL (CloudNativePG), then the API
+make deploy        # NetworkPolicies, PostgreSQL (CloudNativePG, WAL archived to the backup store),
+                   # then the API
 make e2e           # end-to-end checks through the ingress
 
 make ca            # our internal CA certificate → .secrets/internal-ca.crt
@@ -49,7 +52,9 @@ make grafana     # dashboards ("Payments SLO") and logs on http://localhost:3000
 make acquirer-forward  # in another terminal: the load test switches acquirer faults
 make load-slo    # k6, ~35 min: healthy → acquirer outage → recovery; checks the SLO moves
 
-make destroy     # delete the cluster
+make vault-snapshot  # Vault's data → the locked `vault` bucket
+
+make destroy     # delete the cluster; the backup store and its backups stay
 ```
 
 The certificate is issued by our own CA (cert-manager), so curl verifies it: no `-k`. `make help` lists all targets.

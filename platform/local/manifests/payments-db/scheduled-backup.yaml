@@ -1,0 +1,15 @@
+# A full base backup of payments-db every night, plus one as soon as this is
+# applied (recovery starts from a base backup, then replays WAL). Applied by
+# `make apply` after the database is Ready. Store and folder: backup.yaml.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: payments-db-nightly
+  namespace: payments
+spec:
+  schedule: "0 0 2 * * *"      # 02:00 every day (CloudNativePG cron has seconds first)
+  immediate: true              # and one as soon as this is created
+  backupOwnerReference: self
+  cluster: {name: payments-db}
+  method: plugin
+  pluginConfiguration: {name: barman-cloud.cloudnative-pg.io}
