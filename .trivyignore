@@ -1,0 +1,11 @@
+# Accepted risks for Trivy (CI image scan). Every line needs:
+#   - an entry under "Accepted risks" in compliance/vuln-log.md (reason, owner, review date)
+#   - an expiry (exp:YYYY-MM-DD): after it, Trivy reports the finding again and CI fails,
+#     so an accepted risk can't be forgotten.
+# The weekly scan doesn't use this file: it keeps listing accepted risks until they're fixed.
+
+# glibc: OUTPUT_CHARSET passed to setuid programs (local privilege escalation).
+# Fixed in Debian (2.41-12+deb13u6, DSA-6693-1); the distroless base image hasn't
+# been rebuilt with it yet. Not exploitable here: the image has no setuid programs,
+# and pods run non-root with allowPrivilegeEscalation: false.
+CVE-2026-136270 exp:2026-12-15

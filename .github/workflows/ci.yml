@@ -182,11 +182,14 @@ jobs:
       # --ignore-unfixed: a finding with no fix yet can't be acted on by
       # upgrading; it's caught by the weekly scan and tracked in
       # compliance/vuln-log.md instead of blocking every PR.
+      # .trivyignore: accepted risks only, each with an expiry date and an
+      # entry in compliance/vuln-log.md.
       - name: Scan (Trivy)
         run: |
-          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image \
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD/.trivyignore:/.trivyignore:ro" "$TRIVY" image \
             --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed \
-            --exit-code 1 --no-progress "$IMAGE"
+            --ignorefile /.trivyignore --exit-code 1 --no-progress "$IMAGE"
 
       # SBOM: every package in the image (Debian + Rust crates), SPDX format.
       - name: SBOM (Syft)
