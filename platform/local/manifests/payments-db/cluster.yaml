@@ -34,6 +34,18 @@ spec:
   storage:
     size: 1Gi
 
+  # Continuous backups (Phase 5): the Barman Cloud plugin archives every WAL
+  # file to the backup store; ObjectStore and nightly base backup are in
+  # backup.yaml. serverName = the folder in the bucket, one per database:
+  # filled in by `make apply` (kept if the cluster exists, else
+  # payments-db-<creation time>).
+  plugins:
+    - name: barman-cloud.cloudnative-pg.io
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: payments-db
+        serverName: __SERVER_NAME__
+
   # On stop, Postgres first does a "smart" shutdown: no new connections, but
   # it waits for every connected client to leave. Our API keeps a connection
   # pool open (and readiness pings it every 5 s), so it would wait the full

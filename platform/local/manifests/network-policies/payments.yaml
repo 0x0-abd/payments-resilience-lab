@@ -10,6 +10,7 @@
 #   API → DB :5432, Vault :8200, acquirer :8080, DNS
 #   CNPG operator (cnpg-system) → DB :8000        instance status
 #   DB → DB :5432 (replicas, Phase 5), DB → Kubernetes API, DNS
+#   DB → backup store :8333 (SeaweedFS, outside the cluster)   WAL + base backups
 # Kubelet health probes come from the node itself; k3s always allows those.
 #
 # Done-when check: scripts/e2e.sh starts a pod here that matches no rule
@@ -142,3 +143,11 @@ spec:
         - ipBlock: {cidr: __APISERVER_IP__/32}
       ports:
         - {protocol: TCP, port: __APISERVER_PORT__}
+    # Backups: the Barman Cloud sidecar ships WAL and base backups to the
+    # backup store. It's a Docker container outside the cluster, so again
+    # named by address (s3.backup-store.svc points there): filled in by
+    # `make netpol` from that Service's EndpointSlice.
+    - to:
+        - ipBlock: {cidr: __BACKUP_STORE_IP__/32}
+      ports:
+        - {protocol: TCP, port: 8333}

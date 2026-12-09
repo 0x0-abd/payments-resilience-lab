@@ -6,9 +6,10 @@
 #
 #   make e2e        (after `make platform vault-init vault-config deploy acquirer-deploy`)
 #
-# Needs: kubectl, curl, jq, openssl (and docker for the k3s check).
+# Needs: kubectl, curl, jq, openssl, and docker (k3s check, backup store).
 #
-# Only test card numbers. Creates a few test payments; nothing else changes.
+# Only test card numbers. Creates a few test payments, one Velero backup and
+# one Vault snapshot (both locked in the backup store for 7 days).
 set -euo pipefail
 
 API=${API_URL:-https://payments.localhost}
@@ -189,8 +190,61 @@ done
 check "Prometheus scrapes 4 targets (2 API pods, acquirer, database)" "$(promq 'count(up{namespace=~"payments|acquirer"} == 1)')" 4
 for _ in $(seq 12); do [ -n "$(promq 'sum(payments_total)')" ] && break; sleep 5; done
 if [ -n "$(promq 'sum(payments_total)')" ]; then pass "payment metrics reach Prometheus"; else fail "payment metrics reach Prometheus"; fi
-alert=$(kubectl get --raw "$PROM/rules?type=alert" | jq -r '[.data.groups[].rules[].name] | index("PaymentsSLOBudgetBurn") != null')
-check "SLO alert rule loaded" "$alert" true
+rules=$(kubectl get --raw "$PROM/rules?type=alert" | jq -c '[.data.groups[].rules[].name]')
+for a in PaymentsSLOBudgetBurn PostgresWALArchivingFailing VeleroBackupFailed; do
+  check "alert rule $a loaded" "$(jq -r --arg a "$a" 'index($a) != null' <<<"$rules")" true
+done
+
+echo "== Backups (DORA Art. 12)"
+# The database ships its WAL to the backup store continuously (CloudNativePG
+# condition), and has at least one finished base backup (made on apply).
+check "database WAL archiving works" \
+  "$(kubectl -n payments get cluster payments-db -o jsonpath='{.status.conditions[?(@.type=="ContinuousArchiving")].status}')" True
+done_pg=0
+for _ in $(seq 36); do
+  done_pg=$(kubectl -n payments get backups.postgresql.cnpg.io -o json | jq '[.items[] | select(.status.phase=="completed")] | length')
+  [ "$done_pg" -gt 0 ] && break; sleep 5
+done
+if [ "$done_pg" -gt 0 ]; then pass "  a database base backup completed"; else fail "  no completed database base backup within 3 min"; fi
+
+# Velero: back up the payments namespace's objects now and wait for it.
+# (Both CloudNativePG and Velero define a `Backup` kind: always say which.)
+check "Velero can reach the backup store" \
+  "$(kubectl -n velero get backupstoragelocations.velero.io default -o jsonpath='{.status.phase}')" Available
+VB=$RUN
+printf '{"apiVersion":"velero.io/v1","kind":"Backup","metadata":{"name":"%s","namespace":"velero"},
+  "spec":{"includedNamespaces":["payments"],"snapshotVolumes":false}}' "$VB" | kubectl apply -f - >/dev/null
+phase=
+for _ in $(seq 36); do
+  phase=$(kubectl -n velero get backups.velero.io "$VB" -o jsonpath='{.status.phase}')
+  case "$phase" in Completed|Failed|PartiallyFailed|FailedValidation) break ;; esac; sleep 5
+done
+check "  Velero backup of the payments namespace completed" "$phase" Completed
+
+# Object Lock, tried for real: as Velero's own S3 identity (what an attacker
+# with stolen cluster credentials would hold), delete the exact stored
+# version of the backup just made. The store must refuse.
+KEYS=.secrets/backup-store/keys.json
+if [ -f "$KEYS" ] && command -v docker >/dev/null; then
+  s3() { docker run --rm --network payments-lab -e AWS_ACCESS_KEY_ID=velero \
+    -e AWS_SECRET_ACCESS_KEY="$(jq -r .velero "$KEYS")" -e AWS_DEFAULT_REGION=us-east-1 \
+    amazon/aws-cli:2.43.5@sha256:3919b7efc68a94246b3b602a2dfb80ebfe4335374bce8132ba2f5fea6892e184 \
+    --endpoint-url http://172.29.0.250:8333 s3api "$@" 2>&1; }
+  obj=backups/$VB/velero-backup.json
+  ver=$(s3 list-object-versions --bucket velero --prefix "$obj" --query 'Versions[0].VersionId' --output text)
+  case "$(s3 delete-object --bucket velero --key "$obj" --version-id "$ver")" in
+    *AccessDenied*) pass "  deleting a locked backup is refused (Object Lock)" ;;
+    *) fail "  a locked backup version could be deleted" ;;
+  esac
+  case "$(s3 head-object --bucket velero --key "$obj" --version-id "$ver" --query ObjectLockMode --output text)" in
+    COMPLIANCE) pass "  and it is still there, in COMPLIANCE mode" ;;
+    *) fail "  locked backup missing or not in COMPLIANCE mode" ;;
+  esac
+  if out=$(bash scripts/vault-snapshot.sh 2>&1); then pass "Vault snapshot uploaded to the backup store"
+  else fail "Vault snapshot: $(tail -1 <<<"$out")"; fi
+else
+  fail "backup store keys ($KEYS) or docker missing: Object Lock and Vault snapshot not checked"
+fi
 
 echo
 if [ "$failures" -eq 0 ]; then echo "e2e: all checks passed"; else echo "e2e: $failures check(s) failed"; exit 1; fi
