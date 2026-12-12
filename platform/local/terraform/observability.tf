@@ -29,7 +29,7 @@ resource "helm_release" "kube_prometheus_stack" {
   namespace  = local.observability_ns
   repository = "https://prometheus-community.github.io/helm-charts"
   chart      = "kube-prometheus-stack"
-  version    = "94.5.0" # Prometheus Operator v0.95.2
+  version    = "94.6.0" # Prometheus Operator v0.95.2
 
   values = [file("${path.module}/values/kube-prometheus-stack.yaml")]
 
